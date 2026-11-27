@@ -13,15 +13,46 @@ sobre la misma venta, que reutiliza el Receipt ya creado en vez de duplicarlo-.
 IMPORTANTE: `Receipt.validate()` (django_afip) levanta RuntimeError si se la llama dentro de
 una transacción -por eso nada de esta función corre dentro de `transaction.atomic`-.
 """
-from django_afip.models import ConceptType, CurrencyType, DocumentType, PointOfSales, Receipt, ReceiptType
+from decimal import ROUND_HALF_UP, Decimal
 
+from django.db import transaction
+from django_afip.models import (
+    ConceptType,
+    CurrencyType,
+    DocumentType,
+    PointOfSales,
+    Receipt,
+    ReceiptEntry,
+    ReceiptPDF,
+    ReceiptType,
+)
+
+from cliente.models import Cliente
 from facturacion.exceptions import ComprobanteYaEmitidoError, SinConfiguracionAfipError
 from facturacion.models import ComprobanteVenta
 
+CENTAVO = Decimal('0.01')
+
 CODIGO_CONCEPTO_PRODUCTOS = 1
 CODIGO_DOCUMENTO_DNI = 96
+# "Doc. (Otro)" en el nomenclador de ARCA (django_afip.fixtures.documenttype) -es el código
+# estándar para "Consumidor Final sin identificar" (junto con document_number=0), no un hack
+# propio. Ver _resolver_documento_comprador.
+CODIGO_DOCUMENTO_SIN_IDENTIFICAR = 99
 CODIGO_MONEDA_PESOS = 'PES'
 CODIGO_FACTURA_C = 11
+
+# Mapea Cliente.condicion_iva (el campo que ya se carga al alta del cliente, para otros usos)
+# a los strings de ARCA (django_afip.models.CLIENT_VAT_CONDITIONS) para el PDF -no son
+# coincidencia, pero tampoco son el mismo enum, así que se traducen a mano acá, no se reusan
+# los choices de Cliente directamente en ReceiptPDF.
+CONDICION_IVA_CLIENTE_ARCA = {
+    Cliente.RESPONSABLE_INSCRIPTO: 'IVA Responsable Inscripto',
+    Cliente.RESPONSABLE_NO_INSCRIPTO: 'IVA Responsable No Inscripto',
+    Cliente.EXENTO: 'IVA Sujeto Exento',
+    Cliente.MONOTRIBUTO: 'Responsable Monotributo',
+    Cliente.CONSUMIDOR_FINAL: 'Consumidor Final',
+}
 
 
 def _obtener_punto_venta():
@@ -34,6 +65,23 @@ def _obtener_punto_venta():
     return punto_venta
 
 
+def _resolver_documento_comprador(persona):
+    """Determina con qué tipo/número de documento se factura a `persona`.
+
+    `Persona.documento_identidad` es un CharField libre (único, pero no necesariamente un DNI
+    válido): un cliente de carga rápida para una venta de mostrador puede tener ahí un valor
+    no numérico (o un número que no es realmente un DNI). Antes esto rompía con un ValueError
+    al hacer `int(...)` a ciegas -se resuelve facturando como "Consumidor Final sin
+    identificar" (DocTipo 99, DocNro 0), la combinación que ARCA espera para ese caso, en vez
+    de tirar abajo la emisión.
+    """
+    try:
+        numero = int(persona.documento_identidad)
+    except (TypeError, ValueError):
+        return CODIGO_DOCUMENTO_SIN_IDENTIFICAR, 0
+    return CODIGO_DOCUMENTO_DNI, numero
+
+
 def _obtener_o_crear_receipt(comprobante, venta):
     """Devuelve el Receipt a validar para este comprobante: el que ya tenía (reintento de un
     ERROR anterior) o uno nuevo armado a partir de la venta."""
@@ -42,14 +90,15 @@ def _obtener_o_crear_receipt(comprobante, venta):
 
     punto_venta = _obtener_punto_venta()
     persona = venta.cliente.persona
+    tipo_documento, numero_documento = _resolver_documento_comprador(persona)
     total = venta.monto - venta.descuento
 
     receipt = Receipt.objects.create(
         point_of_sales=punto_venta,
         receipt_type=ReceiptType.objects.get(code=CODIGO_FACTURA_C),
         concept=ConceptType.objects.get(code=CODIGO_CONCEPTO_PRODUCTOS),
-        document_type=DocumentType.objects.get(code=CODIGO_DOCUMENTO_DNI),
-        document_number=int(persona.documento_identidad),
+        document_type=DocumentType.objects.get(code=tipo_documento),
+        document_number=numero_documento,
         issued_date=venta.fecha.date(),
         total_amount=total,
         net_untaxed=0,
@@ -60,6 +109,72 @@ def _obtener_o_crear_receipt(comprobante, venta):
     comprobante.receipt = receipt
     comprobante.save(update_fields=['receipt'])
     return receipt
+
+
+def _crear_entradas_receipt(receipt, venta):
+    """Renglones del comprobante, sólo para el PDF -ARCA nunca los recibe, sólo conoce los
+    totales del Receipt (`total_amount`/`net_taxed`)-. Uno por artículo vendido; si la venta
+    tuvo descuento a nivel total, se reparte como `discount` entre esos mismos renglones (a
+    prorrata de lo que pesa cada uno en el bruto) en vez de agregar un renglón "Descuento"
+    aparte con precio negativo: `ReceiptEntry` exige por constraint que
+    `discount <= quantity * unit_price` en cada fila (no se puede faltar a esto armando un
+    renglón ficticio), y además el bruto de un sólo artículo puede no alcanzar para "absorber"
+    todo el descuento. El redondeo de cada parte se ajusta en el último renglón para que la
+    suma de los `discount` dé exactamente `venta.descuento`, ni un centavo de más o de menos.
+    """
+    articulos = list(venta.ventaarticulo_set.all())
+    descuento_restante = venta.descuento or Decimal('0')
+    total_bruto = sum((a.cantidad_peso * a.precio_promocion for a in articulos), Decimal('0'))
+
+    for indice, articulo in enumerate(articulos):
+        bruto = articulo.cantidad_peso * articulo.precio_promocion
+        es_ultimo = indice == len(articulos) - 1
+        if descuento_restante and total_bruto:
+            if es_ultimo:
+                descuento_linea = descuento_restante
+            else:
+                descuento_linea = (venta.descuento * bruto / total_bruto).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+                descuento_linea = min(descuento_linea, bruto, descuento_restante)
+            descuento_restante -= descuento_linea
+        else:
+            descuento_linea = Decimal('0')
+        ReceiptEntry.objects.create(
+            receipt=receipt,
+            description=articulo.nombre_articulo[:128],
+            quantity=articulo.cantidad_peso,
+            unit_price=articulo.precio_promocion,
+            discount=descuento_linea,
+        )
+
+
+@transaction.atomic
+def _generar_pdf(receipt, venta):
+    """Genera el PDF imprimible del comprobante -con el código QR que ARCA exige en todo
+    comprobante electrónico (RG 4892), ya resuelto por `django_afip.pdf.PdfBuilder`, que arma
+    la URL/payload del QR a partir del CAE del Receipt-. Sólo corre una vez por Receipt: un
+    reintento de un comprobante que ya tiene PDF no debe duplicar renglones ni volver a
+    generarlo.
+
+    Todo esto SÍ puede ir dentro de una transacción (a diferencia de `receipt.validate()`, ver
+    el docstring del módulo): no hace ninguna llamada a ARCA, sólo arma objetos locales y
+    renderiza el PDF con WeasyPrint. Que sea atómico importa para que un fallo a mitad de
+    camino (ej. `_crear_entradas_receipt` reventando un constraint) no deje un `ReceiptPDF` a
+    medio crear -eso bloquearía el reintento más adelante: `ReceiptPDF.receipt` es
+    OneToOneField, así que una segunda llamada a `create_for_receipt` sobre un Receipt que ya
+    tiene (aunque sea a medias) su `ReceiptPDF` revienta con un IntegrityError en vez de
+    reintentar limpio.
+    """
+    if hasattr(receipt, 'receiptpdf') and receipt.receiptpdf.pdf_file:
+        return
+
+    persona = venta.cliente.persona
+    pdf = ReceiptPDF.objects.create_for_receipt(
+        receipt,
+        client_name=persona.obtener_nombre_completo(),
+        client_vat_condition=CONDICION_IVA_CLIENTE_ARCA.get(venta.cliente.condicion_iva, 'Consumidor Final'),
+    )
+    _crear_entradas_receipt(receipt, venta)
+    pdf.save_pdf()
 
 
 def generar_y_emitir_comprobante(venta):
@@ -92,5 +207,15 @@ def generar_y_emitir_comprobante(venta):
     else:
         comprobante.estado = ComprobanteVenta.EMITIDO
         comprobante.mensaje_error = ''
+        # Si esto falla (ej. faltan datos del punto de venta), no debe tirar abajo la emisión
+        # ya exitosa ante ARCA -el comprobante queda EMITIDO (válido, con CAE) aunque el PDF no
+        # se haya podido armar. El motivo queda en `mensaje_error` para que no pase
+        # desapercibido (no es un error de emisión, pero sí algo que resolver) y
+        # `_generar_pdf` se puede reintentar llamando de nuevo a esta función, una vez
+        # corregido lo que falte.
+        try:
+            _generar_pdf(receipt, venta)
+        except Exception as exc:
+            comprobante.mensaje_error = f'Comprobante emitido, pero no se pudo generar el PDF: {exc}'
     comprobante.save(update_fields=['estado', 'mensaje_error', 'fecha_actualizacion'])
     return comprobante

@@ -4,24 +4,52 @@ from decimal import Decimal
 import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
-from django_afip.models import ConceptType, CurrencyType, DocumentType, PointOfSales, Receipt, ReceiptType, TaxPayer
+from django_afip.models import (
+    ConceptType,
+    CurrencyType,
+    DocumentType,
+    PointOfSales,
+    Receipt,
+    ReceiptType,
+    ReceiptValidation,
+    TaxPayer,
+)
 
+from articulo.models import Articulo, Categoria, TipoIva, UnidadMedida
 from cliente.models import Cliente
 from empleado.models import Empleado, Sucursal
 from facturacion.exceptions import ComprobanteYaEmitidoError, SinConfiguracionAfipError
 from facturacion.models import ComprobanteVenta
 from facturacion.services import generar_y_emitir_comprobante
 from persona.models import Persona
-from venta.models import Venta
+from venta.models import Venta, VentaArticulo
 
 Usuario = get_user_model()
+
+
+def _simular_validacion_exitosa(receipt, ticket=None, raise_=False):
+    """Reemplazo de `Receipt.validate()` para los tests: a diferencia de `return_value=[]`
+    (que sólo simula el valor de retorno), esto también deja al Receipt en el mismo estado que
+    deja la validación real al conseguir el CAE -`receipt_number` seteado y un
+    `ReceiptValidation` creado-. Sin las dos cosas, `receipt.is_validated` sigue dando False
+    (ver `Receipt.is_validated`: devuelve False de entrada si no hay `receipt_number`, antes
+    de mirar siquiera si existe la validación) y `ReceiptPDF.save_pdf()`
+    (facturacion.services._generar_pdf) rechaza generar el PDF aunque el mock "haya salido
+    bien". Se usa con `autospec=True` para que `receipt` llegue bindeado como `self`."""
+    receipt.receipt_number = 1
+    receipt.save(update_fields=['receipt_number'])
+    ReceiptValidation.objects.create(
+        receipt=receipt, processed_date=timezone.now(), cae='12345678901234', cae_expiration=date(2030, 1, 1),
+    )
+    return []
 
 
 @pytest.fixture
 def venta(db):
     """Arma una venta con todo lo que `generar_y_emitir_comprobante` necesita: un cliente con
-    documento (se usa como DocumentType 96/DNI del comprobante) y el catálogo mínimo de
-    django_afip que normalmente se puebla con `afipmetadata` (acá a mano, sin red)."""
+    documento (se usa como DocumentType 96/DNI del comprobante), un artículo vendido (para el
+    renglón del PDF) y el catálogo mínimo de django_afip que normalmente se puebla con
+    `afipmetadata` (acá a mano, sin red)."""
     sucursal = Sucursal.objects.create(nombre='Casa Central', domicilio='Calle Falsa 123')
     usuario = Usuario.objects.create_user(username='cajera', password='x', sucursal=sucursal)
     persona_empleado = Persona.objects.create(nombre='Ana', apellido='Vendedora', documento_identidad='11111111')
@@ -31,20 +59,36 @@ def venta(db):
 
     ConceptType.objects.create(code=1, description='Productos', valid_from=date(2010, 1, 1))
     DocumentType.objects.create(code=96, description='DNI', valid_from=date(2010, 1, 1))
+    DocumentType.objects.create(code=99, description='Doc. (Otro)', valid_from=date(2010, 1, 1))
     CurrencyType.objects.create(code='PES', description='Pesos Argentinos', valid_from=date(2010, 1, 1))
     ReceiptType.objects.create(code=11, description='Factura C', valid_from=date(2010, 1, 1))
     taxpayer = TaxPayer.objects.create(name='Mi Comercio', cuit=20267565393, is_sandboxed=True, active_since=date(2020, 1, 1))
-    PointOfSales.objects.create(owner=taxpayer, number=1, issuance_type='CAE')
+    PointOfSales.objects.create(
+        owner=taxpayer, number=1, issuance_type='CAE', issuing_name='Mi Comercio', issuing_address='Calle Falsa 123',
+        vat_condition='Responsable Monotributo', gross_income_condition='Exento', sales_terms='Contado',
+    )
 
-    return Venta.objects.create(
+    venta = Venta.objects.create(
         empleado=empleado, fecha=timezone.now(), monto=Decimal('1210.00'), descuento=Decimal('100.00'),
         sucursal=sucursal, cliente=cliente, usuario=usuario,
     )
+    tipo_iva = TipoIva.objects.create(nombre='21%', porcentaje=Decimal('21.00'))
+    categoria = Categoria.objects.create(nombre='Carnes', tipo_iva=tipo_iva)
+    unidad_medida = UnidadMedida.objects.create(nombre='Kilogramo', abreviatura='kg')
+    articulo = Articulo.objects.create(
+        nombre='Asado', abreviatura='ASADO', codigo='0001', categoria=categoria, unidad_medida=unidad_medida,
+    )
+    VentaArticulo.objects.create(
+        venta=venta, articulo=articulo, nombre_articulo=articulo.nombre, codigo_articulo=articulo.codigo,
+        cantidad_peso=Decimal('1.100'), precio_unitario=Decimal('1200.00'), precio_promocion=Decimal('1100.00'),
+        total_articulo=Decimal('1210.00'),
+    )
+    return venta
 
 
 @pytest.mark.django_db
 def test_mapea_los_campos_de_la_venta_al_receipt(venta, mocker):
-    mocker.patch.object(Receipt, 'validate', return_value=[])
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
 
     comprobante = generar_y_emitir_comprobante(venta)
 
@@ -52,11 +96,71 @@ def test_mapea_los_campos_de_la_venta_al_receipt(venta, mocker):
     assert comprobante.mensaje_error == ''
     receipt = comprobante.receipt
     assert receipt.document_number == int(venta.cliente.persona.documento_identidad)
+    assert receipt.document_type.code == '96'
     assert receipt.total_amount == Decimal('1110.00')  # monto - descuento
     assert receipt.net_taxed == receipt.total_amount  # Factura C: no discrimina IVA
     assert receipt.net_untaxed == 0
     assert receipt.receipt_type.code == '11'
     assert receipt.concept.code == '1'
+
+
+@pytest.mark.django_db
+def test_emision_exitosa_genera_el_pdf_con_los_renglones_de_la_venta(venta, mocker):
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
+
+    comprobante = generar_y_emitir_comprobante(venta)
+
+    assert comprobante.estado == ComprobanteVenta.EMITIDO
+    assert comprobante.mensaje_error == ''
+    receipt = comprobante.receipt
+    assert hasattr(receipt, 'receiptpdf')
+    assert receipt.receiptpdf.pdf_file
+    assert receipt.receiptpdf.client_vat_condition == 'Consumidor Final'
+    entradas = list(receipt.entries.all())
+    # Un único renglón (un solo artículo vendido): el descuento de la venta se le aplica como
+    # `discount` a ese mismo renglón, no como una fila "Descuento" aparte con precio negativo
+    # (ReceiptEntry exige discount <= quantity * unit_price, eso rompería el constraint).
+    assert len(entradas) == 1
+    asado = entradas[0]
+    assert asado.description == 'Asado'
+    assert asado.quantity == Decimal('1.100')
+    assert asado.unit_price == Decimal('1100.00')
+    assert asado.discount == Decimal('100.00')
+    # La suma de renglones coincide con el total facturado.
+    assert sum(e.total_price for e in entradas) == receipt.total_amount
+
+
+@pytest.mark.django_db
+def test_cliente_con_documento_no_numerico_factura_como_consumidor_final_sin_identificar(venta, mocker):
+    # Un cliente de carga rápida para una venta de mostrador puede tener un "documento" que en
+    # realidad no es un DNI (texto libre, no numérico) -antes esto rompía con ValueError al
+    # armar el Receipt.
+    venta.cliente.persona.documento_identidad = 'SIN-DATO'
+    venta.cliente.persona.save()
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
+
+    comprobante = generar_y_emitir_comprobante(venta)
+
+    assert comprobante.estado == ComprobanteVenta.EMITIDO
+    receipt = comprobante.receipt
+    assert receipt.document_type.code == '99'  # "Doc. (Otro)" -> Consumidor Final sin identificar
+    assert receipt.document_number == 0
+
+
+@pytest.mark.django_db
+def test_si_falla_la_generacion_del_pdf_el_comprobante_sigue_emitido(venta, mocker):
+    # Cualquier falla al armar el PDF (acá, forzada) no tiene que tirar abajo la emisión ya
+    # conseguida -el CAE es válido ante ARCA aunque el PDF local no se haya podido generar.
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
+    mocker.patch(
+        'facturacion.services.ReceiptPDF.objects.create_for_receipt',
+        side_effect=ValueError('Required field in point of sales is null.'),
+    )
+
+    comprobante = generar_y_emitir_comprobante(venta)
+
+    assert comprobante.estado == ComprobanteVenta.EMITIDO
+    assert 'no se pudo generar el PDF' in comprobante.mensaje_error
 
 
 @pytest.mark.django_db
@@ -82,7 +186,7 @@ def test_excepcion_de_red_o_auth_no_propaga_y_queda_en_error(venta, mocker):
 
 @pytest.mark.django_db
 def test_no_se_puede_reemitir_un_comprobante_ya_emitido(venta, mocker):
-    mocker.patch.object(Receipt, 'validate', return_value=[])
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
     generar_y_emitir_comprobante(venta)
 
     with pytest.raises(ComprobanteYaEmitidoError):
@@ -91,11 +195,17 @@ def test_no_se_puede_reemitir_un_comprobante_ya_emitido(venta, mocker):
 
 @pytest.mark.django_db
 def test_reintento_despues_de_un_error_reutiliza_el_mismo_receipt(venta, mocker):
-    mocker.patch.object(Receipt, 'validate', return_value=['Error de ARCA'])
+    # Un solo patch con autospec (no dos): autospec arma el spec a partir del método ORIGINAL,
+    # así que un segundo `mocker.patch.object(..., autospec=True)` sobre el mismo atributo ya
+    # mockeado revienta con InvalidSpecError -se reusa el mismo mock y se le cambia el
+    # `side_effect` en el medio en vez de volver a parchear.
+    mock_validate = mocker.patch.object(
+        Receipt, 'validate', autospec=True, side_effect=lambda receipt, ticket=None, raise_=False: ['Error de ARCA'],
+    )
     primer_intento = generar_y_emitir_comprobante(venta)
     receipt_id_original = primer_intento.receipt_id
 
-    mocker.patch.object(Receipt, 'validate', return_value=[])
+    mock_validate.side_effect = _simular_validacion_exitosa
     segundo_intento = generar_y_emitir_comprobante(venta)
 
     assert segundo_intento.receipt_id == receipt_id_original

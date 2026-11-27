@@ -1,3 +1,4 @@
+from django.http import FileResponse
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
@@ -15,7 +16,7 @@ from venta.models import Venta
 class ComprobanteVentaViewSet(viewsets.ReadOnlyModelViewSet):
     # Nunca se crea/edita por CRUD genérico: sólo se genera (y reintenta) vía la acción
     # 'emitir', que delega en facturacion.services.generar_y_emitir_comprobante.
-    queryset = ComprobanteVenta.objects.select_related('venta', 'receipt', 'receipt__validation')
+    queryset = ComprobanteVenta.objects.select_related('venta', 'receipt', 'receipt__validation', 'receipt__receiptpdf')
     serializer_class = ComprobanteVentaSerializer
     permission_classes = (permissions.IsAuthenticated,)
     filter_backends = (DjangoFilterBackend,)
@@ -44,3 +45,19 @@ class ComprobanteVentaViewSet(viewsets.ReadOnlyModelViewSet):
             raise DRFValidationError({'venta': str(exc)})
 
         return Response(ComprobanteVentaSerializer(comprobante).data)
+
+    @action(detail=True, methods=['get'])
+    def imprimir(self, request, pk=None):
+        """Devuelve el PDF del comprobante -con el código QR que exige ARCA (RG 4892)-, ya
+        generado al emitir (ver facturacion.services._generar_pdf). Sólo sirve el archivo, no
+        lo genera: si por algo no se pudo armar en su momento (ver `mensaje_error` del
+        comprobante), no hay nada que devolver acá todavía -hay que reintentar la emisión."""
+        comprobante = self.get_object()
+        receipt = comprobante.receipt
+        if receipt is None or not hasattr(receipt, 'receiptpdf') or not receipt.receiptpdf.pdf_file:
+            raise DRFValidationError({'comprobante': 'Todavía no se generó el PDF de este comprobante.'})
+        return FileResponse(
+            receipt.receiptpdf.pdf_file.open('rb'),
+            content_type='application/pdf',
+            filename=f'factura-{receipt.formatted_number}.pdf',
+        )

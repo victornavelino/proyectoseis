@@ -1,4 +1,5 @@
 from django.contrib import admin, messages
+from django.utils.html import format_html
 
 from facturacion.exceptions import FacturacionError
 from facturacion.models import ComprobanteVenta
@@ -10,9 +11,18 @@ class ComprobanteVentaAdmin(admin.ModelAdmin):
     list_display = ('venta', 'estado', 'receipt', 'fecha_actualizacion')
     list_filter = ('estado',)
     search_fields = ('venta__numero_ticket',)
-    readonly_fields = ('venta', 'receipt', 'estado', 'mensaje_error', 'fecha_creacion', 'fecha_actualizacion')
+    readonly_fields = (
+        'venta', 'receipt', 'estado', 'mensaje_error', 'pdf', 'fecha_creacion', 'fecha_actualizacion',
+    )
     list_per_page = 30
     actions = ['emitir_comprobantes']
+
+    @admin.display(description='PDF')
+    def pdf(self, obj):
+        receipt = obj.receipt
+        if receipt is None or not hasattr(receipt, 'receiptpdf') or not receipt.receiptpdf.pdf_file:
+            return '—'
+        return format_html('<a href="{}" target="_blank">Descargar</a>', receipt.receiptpdf.pdf_file.url)
 
     @admin.action(description='Emitir (o reintentar) comprobante ARCA')
     def emitir_comprobantes(self, request, queryset):
