@@ -295,7 +295,7 @@ transaccional controlada por el backend, no CRUD sobre varios modelos).
 
 | Acción | Endpoint | Permiso | Qué hace |
 |---|---|---|---|
-| Listar / detalle | `GET /api/v1/venta/`, `GET /api/v1/venta/<numero_ticket>/` | `IsAuthenticated` | Filtros `sucursal`, `cliente`, `cobrada`, `anulado`; incluye `articulos` anidados (`VentaArticuloSerializer`) y nombres legibles de cliente/empleado/usuario/sucursal |
+| Listar / detalle | `GET /api/v1/venta/`, `GET /api/v1/venta/<numero_ticket>/` | `IsAuthenticated` | Filtros `sucursal`, `cliente`, `cobrada`, `anulado`; incluye `articulos` anidados (`VentaArticuloSerializer`), nombres legibles de cliente/empleado/usuario/sucursal, y (sólo en `feature-afip`, ver más abajo § Facturación ARCA) el campo `comprobante` |
 | Crear venta | `POST /api/v1/venta/crear/` | `IsAuthenticated` | Alta transaccional (`venta.services.crear_venta`, `transaction.atomic()`). Body: `{"empleado": <id>, "cliente": <id>, "articulos": [{"articulo": <id>, "cantidad_peso": "2.00"}, ...]}` |
 | Anular venta | `POST /api/v1/venta/<numero_ticket>/anular/` | `IsAdminUser` (staff, igual criterio que hoy tiene Django Admin) | Sólo ventas **no cobradas** (ver PEND-J en `DECISIONES.md`); responde 400 si ya está anulada o si está cobrada |
 | Ticket en PDF | `GET /api/v1/venta/<numero_ticket>/imprimir/` | `IsAuthenticated` | Etapa 16 (`ROADMAP.md`), nuevo. Devuelve `application/pdf` (WeasyPrint, `util/pdf.py`, mismo template `admin/venta/ticket_venta.html` que la vista legacy `venta.views.imprimir_ticket`). Reemplaza a esa vista para el frontend nuevo: la legacy exige sesión de Django (`request.user.is_authenticated` vía cookie), no el Bearer token de la API, así que no era alcanzable desde el SPA |
@@ -353,6 +353,74 @@ payload → completamente ignorado**, el precio calculado en servidor prevalece;
 baja → 400; artículo sin precio para la lista del cliente → 400 con mensaje claro; anular por
 usuario no-staff → 403; anular por staff → 200; anular dos veces → 400; anular venta cobrada →
 400 (PEND-J); listado filtrado por sucursal → funciona.
+
+## Facturación ARCA (`facturacion`) — nuevo, rama `feature-afip`, **no en producción todavía**
+
+Emite comprobantes fiscales electrónicos (Factura C, para emisores Monotributo — ver DEC-011 en
+`DECISIONES.md`) contra ARCA, vía `django-afip`. Vive sólo en la rama `feature-afip` — no está
+mergeado a `feature-dokploy` (producción). La emisión es a demanda (DEC-012), nunca automática al
+cobrar una venta.
+
+`ComprobanteVentaViewSet` es `ReadOnlyModelViewSet` (`list`/`retrieve`, `IsAuthenticated`) + dos
+acciones:
+
+| Acción | Endpoint | Permiso | Qué hace |
+|---|---|---|---|
+| Emitir / reintentar | `POST /api/v1/comprobanteventa/emitir/` | `facturacion.add_comprobanteventa` | Body `{"venta": <numero_ticket>}`. Llama a `facturacion.services.generar_y_emitir_comprobante`: crea el `ComprobanteVenta`/`afip.Receipt` si no existe, valida contra ARCA, y si queda emitido arma el PDF con el QR. Si la venta ya tiene un comprobante **emitido**, responde 400 (`ComprobanteYaEmitidoError`) — no se puede reemitir; si el intento anterior quedó en `error`, reintenta sobre el mismo `Receipt` en vez de crear uno nuevo. Devuelve el `ComprobanteVentaSerializer` del resultado (ver campos abajo), sea cual sea el estado final |
+| Descargar PDF | `GET /api/v1/comprobanteventa/<id>/imprimir/` | `IsAuthenticated` | Devuelve `application/pdf` (ya generado al emitir, este endpoint sólo lo sirve). 400 (`{"comprobante": "Todavía no se generó el PDF de este comprobante."}`) si el comprobante no tiene PDF todavía — puede pasar si quedó `emitido` ante ARCA pero la generación local del PDF falló (ver `mensaje_error`); en ese caso hay que reintentar la emisión (reusa el mismo `Receipt`, no duplica el comprobante ante ARCA) |
+
+### Forma de `ComprobanteVentaSerializer`
+
+```json
+{
+  "id": 1,
+  "venta": 123,
+  "estado": "emitido",          // "pendiente" | "emitido" | "error"
+  "mensaje_error": "",          // detalle si estado="error", o si emitido pero sin PDF
+  "numero_formateado": "0001-00000042",  // null hasta que ARCA asigna receipt_number
+  "cae": "12345678901234",      // null hasta estar validado
+  "tiene_pdf": true,             // si hay PDF ya generado y descargable
+  "fecha_creacion": "...",
+  "fecha_actualizacion": "..."
+}
+```
+
+### Campo `comprobante` en `GET /api/v1/venta/...` (sólo en `feature-afip`)
+
+`VentaSerializer` expone un campo `comprobante` (vía `SerializerMethodField`, sin que la app
+`venta` dependa de `facturacion` — lee por duck-typing la relación inversa de
+`ComprobanteVenta.venta`) con esta forma, o `null` si nunca se intentó facturar esa venta:
+
+```json
+{
+  "id": 1,
+  "estado": "emitido",
+  "mensaje_error": "",
+  "numero_formateado": "0001-00000042",
+  "cae": "12345678901234",
+  "tiene_pdf": true
+}
+```
+
+El frontend lo usa para decidir qué mostrar en el botón de facturar de `VentasListPage`/
+`CobroVentaPage`: `null`/`pendiente` → "Facturar"; `error` → "Reintentar facturación"; `emitido`
+→ "Ver factura" (sólo reabre el PDF ya generado, no vuelve a emitir).
+
+### Decisiones de diseño detrás de este dominio
+
+Ver `DECISIONES.md` DEC-010 a DEC-015: por qué Django 5.2 y esos pines exactos de dependencias,
+por qué `django-afip` y el alcance Factura C/Monotributo, por qué la emisión es manual, cómo se
+reparte el descuento entre los renglones del comprobante, el fallback de DocTipo 99 para clientes
+sin DNI numérico válido, y por qué este trabajo vive en una rama separada todavía no mergeada.
+
+### Qué falta antes de producción
+
+Nada de esto se probó contra el servicio real de ARCA — toda la verificación (tests +
+inspección manual del PDF generado + un smoke test en navegador) usó `Receipt.validate()`
+mockeado/simulado. Falta un `TaxPayer`/certificado real de ARCA (sandbox de homologación) cargado
+en `/admin/afip/` antes de poder emitir un comprobante real. Ver `ESTADO.md` para el resto de lo
+pendiente (entorno de prueba en Dokploy, traer el trabajo de producción que le falta a esta rama,
+merge).
 
 ## Caja (`caja`) — nuevo, etapa 4 (cierra la etapa)
 

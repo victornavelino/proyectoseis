@@ -31,43 +31,35 @@ sin haber resuelto PEND-A/PEND-B de `DECISIONES.md`**.
 | 17 | Permisos finos en React | PENDIENTE | 7 | Traducir los chequeos ad-hoc de sucursal/superuser (§7, §11) a un modelo consistente expuesto por la API |
 | 18 | Testing | PENDIENTE | continuo | Resolver primero que `pytest.ini` apunta a una carpeta `tests/` inexistente (§13); definir estrategia (pytest-django para backend, algo tipo Vitest/RTL para frontend) |
 | 19 | Limpieza progresiva de código legacy | PENDIENTE | cada etapa de React equivalente completada | Sólo retirar templates/JS/vistas de un dominio cuando su reemplazo en React esté validado en uso real |
-| 20 | Despliegue | EN CURSO | continuo | Dockerfile multi-stage (build de React + Django, mismo dominio, DEC-009) y catch-all en `project/urls.py` ya hechos — falta correrlo en el servidor real (crear la `Application` OAuth2 de prod, setear las variables en Dokploy, verificar en el dominio) |
+| 20 | Despliegue | **COMPLETADO** | continuo | Corriendo en Dokploy, 3 instancias reales en producción (carnicería, pollería, verdulería) sobre la rama `feature-dokploy` con auto-deploy |
+| 20b | Mejoras incrementales de mostrador en producción | **COMPLETADO** (consolidado, sin etapas individuales) | 20 | Entre 2026-10-02 y 2026-11-13, directamente sobre `feature-dokploy` ya en producción (no como etapas planificadas de antemano): permisos Django dedicados por sección de menú (no reusar CRUD de otro modelo); medio de pago QR + modelo `Banco` reutilizable (selector, con borrado protegido); cuenta corriente pasada de "billetera prepaga" a **línea de crédito real hasta un tope** (un crédito genera además un Ingreso en caja); tarjeta de crédito con recargo desglosado por plan en el cierre de caja (mismo criterio que QR por banco); eliminar tarjetas/planes/bancos con bloqueo si tienen cobros asociados; comprobantes PDF imprimibles de cuenta corriente (movimiento individual + estado de cuenta completo); columna "Medio de pago" y desglose de "Ventas de hoy" en el Dashboard; varios fixes de UX y de bugs reales de caja (sobrante de arqueo, aviso de ventas sin cobrar antes de cerrar, menú mobile). Detalle commit por commit: `git log --oneline feature-afip..feature-dokploy` (lista completa, no repetida acá) |
+| 21 | Facturación electrónica ARCA (`facturacion`) | **EN CURSO**, en rama separada `feature-afip`, no mergeada a producción | 20 | **Hecho**: migración Django 4.2→5.2 (requisito de `django-afip`, ver DECISIONES.md); app `facturacion` nueva (`ComprobanteVenta` + `afip.Receipt`, Factura C para Monotributo); `facturacion/services.py::generar_y_emitir_comprobante` (emisión a demanda, no automática al cobrar); reparto proporcional del descuento de la venta entre los renglones del comprobante (restricción de `django-afip`); fallback "Consumidor Final sin identificar" (DocTipo 99) para clientes sin DNI numérico válido; PDF con el QR que exige ARCA (usa el builder de `django-afip`, sin template propio); endpoints `POST /api/v1/comprobanteventa/emitir/` y `GET /api/v1/comprobanteventa/<id>/imprimir/`; botón "Facturar"/"Reintentar"/"Ver factura" en `VentasListPage`/`CobroVentaPage`, probado en navegador real (Playwright) con la llamada a ARCA simulada. **Falta**: probar contra un TaxPayer/certificado real de ARCA (sandbox) — todo lo emitido hasta ahora fue con `Receipt.validate()` mockeado/faked, nunca contra el servicio real; armar un entorno de prueba en Dokploy apuntando a esta rama; traer a `feature-afip` los ~23 commits de la etapa 20b que le faltan (divergió antes de esa tanda); recién después, mergear a `feature-dokploy` con confirmación explícita antes de pushear (dispara redeploy real); decidir a futuro si la emisión pasa a ser automática al cobrar (hoy es deliberadamente manual, ver DECISIONES.md) |
 
 ## Próxima etapa concreta
 
-**Etapas 1 a 13 (más 14b/14c/14d, catálogo/personal/promociones) COMPLETADAS.** Backend (6
-dominios en DRF + OAuth2 PKCE) y frontend completo (base, auth, layout, y CRUD de los 13
-dominios: artículos, categorías, unidades de medida, tipos de IVA, listas de precio, precios,
-clientes, empleados, sucursales, promociones, descuentos, tarjetas, planes de tarjeta, caja,
-cuenta corriente, venta, cobro) funcionando y verificados. Detalle completo en `API.md` /
-`ARQUITECTURA.md`; todas las decisiones tomadas en el camino (DEC-001 a DEC-009) en
-`DECISIONES.md`.
+_(Nota histórica: el bloque original de esta sección, sobre la finalización de las etapas 1-13 y
+la verificación pantalla por pantalla del CRUD inicial, quedó obsoleto — todo eso está en
+producción y en uso real hace meses. Se reemplaza por el estado actual; para el detalle de cómo
+se verificó cada CRUD en su momento, ver el historial de git de este archivo si hace falta.)_
 
-**Cómo se verificó cada cosa** (para que quien retome sepa qué nivel de confianza tiene cada
-parte):
-- Backend: smoke tests funcionales reales (`rest_framework.test.APIClient` contra una base
-  sqlite en memoria) en cada dominio, incluyendo los casos negativos (permisos, validaciones de
-  negocio, intentos de manipular datos desde el cliente).
-- Frontend: `npx tsc -b` + `npm run build` reales (no sólo escrito a mano) en cada tanda de
-  pantallas nuevas, más un smoke test de backend que reproduce **exactamente** los payloads que
-  manda cada formulario nuevo — así se encontraron y corrigieron, antes de que el usuario los
-  viera, dos bugs reales de "campo nullable que no acepta string vacío, sólo `null`"
-  (`TarjetaDeCredito.banco`, ya generalizado al resto de los formularios).
-- Interactivo en navegador: sólo el login (etapa 6) y las pantallas de artículos/clientes/venta/
-  cobro (confirmado por el usuario: "quedó perfecto"). **El resto de las pantallas nuevas de esta
-  tanda (catálogo secundario, empleados, sucursales, promociones, descuentos, tarjetas, planes,
-  caja, cuenta corriente) todavía no se probaron a mano** — sólo compilación + smoke test de
-  payloads. Es razonablemente probable que aparezca algún detalle de UX que sólo el uso real
-  revela (mismo patrón que ya pasó dos veces: `LOGIN_URL` y `telefonos`).
+**Etapas 1 a 20 COMPLETADAS**, sistema en producción real (3 instancias vía Dokploy,
+`feature-dokploy`) con mejoras incrementales continuas (etapa 20b). **Etapa 21 (Facturación
+electrónica ARCA) EN CURSO**, en la rama separada `feature-afip`, todavía no mergeada a
+producción — ver `ESTADO.md` para el detalle completo de qué falta.
 
-**Siguiente**: el usuario prueba en el navegador las pantallas nuevas y reporta qué encuentra.
-Después de eso, lo que queda del roadmap original:
+**Siguiente paso concreto**: conseguir credenciales/certificado real de ARCA (sandbox de
+homologación) para poder probar `facturacion` de punta a punta contra el servicio real — hasta
+ahora todo se verificó con la llamada a ARCA simulada (tests + un fake temporal usado sólo para
+un smoke test en navegador, revertido después). En paralelo, traer a `feature-afip` los commits
+de la etapa 20b que le faltan (`git log --oneline feature-afip..feature-dokploy`) antes de
+pensar en mergear de vuelta a `feature-dokploy`.
+
+Lo que sigue pendiente del roadmap original, sin tocar hace tiempo:
 - Etapa 14 (Stock/Inventario) — sigue bloqueada por DEC-004 (`inventario` desactivado a
   propósito, PEND-C/D).
-- Etapa 15 (Reportes/exportaciones), 17 (Permisos finos), 18 (Testing — falta resolver que
-  `pytest.ini` apunta a una carpeta `tests/` inexistente), 19 (Limpieza de código legacy), 20
-  (Despliegue) — ninguna arrancada todavía. Etapa 16 (Impresión de tickets) ya completada.
-- PEND-J (anular venta cobrada) sigue pendiente, ahora con `caja`/`cuentacorriente` ya
-  construidos en el frontend además del backend, por si se quiere retomar.
+- Etapa 15 (Reportes/exportaciones), 17 (Permisos finos más allá de lo ya hecho en 20b), 18
+  (Testing de frontend — no hay test runner configurado todavía), 19 (Limpieza de código legacy)
+  — ninguna arrancada todavía.
+- PEND-J (anular venta cobrada) sigue pendiente.
 
 Con "Continuá con la siguiente etapa" se retoma leyendo este archivo + `ESTADO.md`.

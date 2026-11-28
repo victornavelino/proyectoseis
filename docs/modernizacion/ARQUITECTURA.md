@@ -1,71 +1,68 @@
 # Arquitectura
 
+## Ramas: cuál es "la" arquitectura real en cada una
+
+Este documento describe el estado **ya construido** (lo que en versiones anteriores de este
+archivo se llamaba "arquitectura objetivo" — ya se llegó ahí, ver `ESTADO.md`). Dos matices
+importantes antes de leer el resto:
+
+- **`feature-dokploy`** es producción real (3 instancias vía Dokploy, auto-deploy). Corre
+  **Django 4.2**. Todo lo que describe este documento aplica ahí, **excepto** la app
+  `facturacion` (ver abajo).
+- **`feature-afip`** tiene, además de todo lo de `feature-dokploy` (con el matiz de que le faltan
+  ~23 commits recientes de esa rama, ver `ESTADO.md`), la migración a **Django 5.2** y la app
+  nueva `facturacion` (facturación electrónica ARCA vía `django-afip`) — **no está en
+  producción todavía**. Antes de asumir que algo descrito acá ya corre en vivo, confirmar en qué
+  rama se está parado (`git branch --show-current`).
+
 ## Arquitectura actual
-
-```
-┌─────────────────────────────────────────────────────────┐
-│ Navegador (mostrador)                                    │
-│  - Django Admin (sesión, cookies, CSRF)                  │
-│  - Templates admin/* sobrescritos con jQuery embebido     │
-│  - Llama directo a http://localhost:4700 (balanza)        │
-└───────────────┬────────────────────────────┬─────────────┘
-                │ sesión + CSRF               │ HTTP local (fuera de Django)
-                ▼                              ▼
-┌─────────────────────────────┐      ┌────────────────────┐
-│ Django 4.2 (project/)       │      │ Servicio balanza    │
-│  - Django Admin              │      │ (no está en el repo)│
-│  - Vistas función propias    │      └────────────────────┘
-│    bajo /admin/... (JSON     │
-│    hecho a mano, no DRF)     │
-│  - DRF ya instalado:         │
-│    /api/v1/persona/          │
-│    /api/v1/usuario/          │
-│    /api/v1/usuario/registro/ │
-│  - OAuth2 montado en /oauth2/│
-│    (django-oauth-toolkit)    │
-│  - drf-social-oauth2 en /auth/│
-│  - WeasyPrint (PDF tickets)  │
-└───────────────┬───────────────┘
-                │
-                ▼
-        PostgreSQL (Dokploy / Docker Compose)
-```
-
-Todo corre en un único contenedor (`Dockerfile` + `entrypoint.sh` + `gunicorn`), detrás de
-Traefik (Dokploy) que termina TLS. Ver commits `a66dac2`/`dd2756f` para el detalle de esa
-configuración — **no tocar `SECURE_PROXY_SSL_HEADER`/`CSRF_TRUSTED_ORIGINS` sin entender el fix**.
-
-## Arquitectura objetivo (a construir incrementalmente)
 
 ```
 ┌───────────────────────────┐        ┌───────────────────────────┐
 │ React + TypeScript (Vite) │  OAuth2│ Django Admin (sigue existiendo)│
 │ - UI de mostrador          │◄──────►│ backoffice / superusuario  │
-│ - cliente API (fetch/axios)│  code+ └───────────────────────────┘
+│ - cliente API (fetch)      │  code+ └───────────────────────────┘
 │ - manejo de auth central   │  PKCE
 │ - manejo de errores HTTP   │
 └──────────────┬─────────────┘
-               │ HTTPS + Bearer token (OAuth2 access token)
+               │ HTTPS + Bearer token (OAuth2 access token), mismo dominio (DEC-009)
                ▼
-┌─────────────────────────────────────────────┐
-│ Django + DRF (mismo proyecto, mismas apps)   │
-│  - ViewSets/serializers nuevos por dominio    │
-│  - servicios/selectors para lógica compartida │
-│    entre Admin y API (extraída progresivamente)│
-│  - transaction.atomic() en operaciones        │
-│    multi-modelo (venta, cobro, cierre de caja) │
-│  - django-oauth-toolkit como Authorization    │
-│    Server                                     │
-└─────────────────────┬─────────────────────────┘
+┌─────────────────────────────────────────────────────┐
+│ Django + DRF (mismo proyecto, mismas apps)           │
+│  - ViewSets/serializers por dominio de negocio       │
+│  - servicios/selectors para lógica compartida        │
+│    entre Admin y API                                 │
+│  - transaction.atomic() en operaciones multi-modelo  │
+│    (venta, cobro, cierre de caja)                    │
+│  - django-oauth-toolkit como Authorization Server    │
+│  - WeasyPrint (PDF: tickets, comprobantes cta. cte.) │
+│  - [sólo feature-afip] django-afip (facturación ARCA)│
+└─────────────────────┬─────────────────────────────────┘
                        ▼
-                 PostgreSQL (sin cambios)
+                 PostgreSQL (Dokploy)
 ```
 
-Django Admin **no se apaga**: sigue siendo el backoffice (altas de artículos, precios,
-promociones, usuarios, reportes de exportación) mientras React se enfoca en la operación diaria
-de mostrador (venta, cobro, caja, cuenta corriente). Qué se queda sólo en Admin vs. qué se
-replica en React se decide **pantalla por pantalla** en las etapas 9 en adelante — no todo lo que
-hoy es un admin custom necesita convertirse en React.
+Todo corre en un único contenedor (`Dockerfile` + `entrypoint.sh` + `gunicorn`), detrás de
+Traefik (Dokploy) que termina TLS. Ver commits `a66dac2`/`dd2756f` para el detalle de esa
+configuración — **no tocar `SECURE_PROXY_SSL_HEADER`/`CSRF_TRUSTED_ORIGINS` sin entender el fix**.
+El Dockerfile hace un build multi-stage: primero compila el frontend (`npm run build`), después
+copia ese resultado estático al build de Django, que lo sirve con WhiteNoise bajo el mismo
+dominio (DEC-009) — no hay un servidor de frontend separado en producción.
+
+Django Admin **no se apagó**: sigue siendo el backoffice (altas de artículos, precios,
+promociones, usuarios, reportes de exportación vía `django-import-export`) en paralelo a React,
+que cubre la operación diaria de mostrador (venta, cobro, caja, cuenta corriente) y todo el CRUD
+de catálogo/personal/promociones que terminó migrándose. Qué quedó sólo en Admin vs. qué se
+replicó en React: prácticamente todo el uso diario real está en React hoy; Admin queda para tareas
+de backoffice menos frecuentes (exports, superusuario, y — en `feature-afip` — la carga del
+`TaxPayer`/certificado de ARCA en `/admin/afip/`, que no tiene pantalla propia en React).
+
+## Inventario de apps Django (`PROJECT_APPS`, `project/settings/base.py`)
+
+`usuario`, `core`, `persona`, `util`, `empleado`, `articulo`, `cliente`, `promocion`, `venta`,
+`caja`, `inventario` (desactivada a propósito, DEC-004), `cuentacorriente`, y — sólo en
+`feature-afip` — `facturacion` (ver `API.md` § Facturación ARCA y `DECISIONES.md` DEC-010 a
+DEC-015).
 
 ## Autenticación — flujo implementado (DEC-002, DEC-009 — ver `DECISIONES.md`)
 
@@ -112,7 +109,8 @@ frontend/
     api/
       client.ts        # fetch central: agrega Bearer token, refresca si venció, normaliza errores
       config.ts         # URLs de API/OAuth2 desde variables de entorno
-      articulo.ts, cliente.ts, persona.ts, empleado.ts, venta.ts, caja.ts, balanza.ts
+      articulo.ts, cliente.ts, persona.ts, empleado.ts, venta.ts, caja.ts, balanza.ts,
+      cuentacorriente.ts, banco.ts, facturacion.ts (sólo feature-afip)
                          # un módulo por dominio, siempre sobre apiFetch (nunca fetch() suelto)
     auth/
       pkce.ts            # code_verifier/code_challenge (RFC 7636, Web Crypto API)
@@ -143,16 +141,22 @@ frontend/
                          que clientes), SucursalesPage
       promociones/      PromocionesPage (+ PromocionFormModal: días de vigencia como checkboxes,
                          gestión de PromocionArticulo anidada), DescuentosPage
-      caja/             CajaPage (apertura/cierre + historial + resumen de cierre),
-                         TarjetasPage, PlanesTarjetaPage
+      caja/             CajaPage (apertura/cierre + historial + resumen de cierre, con Total
+                         tarjeta desglosado por plan y Total QR desglosado por banco),
+                         TarjetasPage, PlanesTarjetaPage, BancosPage
       cuentacorriente/  CuentasCorrientesPage (+ CuentaCorrienteFormModal,
-                         CuentaCorrienteDetalleModal: saldo + historial + alta de movimiento)
+                         CuentaCorrienteDetalleModal: saldo + historial + alta de movimiento +
+                         comprobante PDF por movimiento y estado de cuenta completo) — funciona
+                         como línea de crédito real hasta un tope, no una billetera prepaga
       ventas/           VentaNuevaPage.tsx (punto de venta: carrito en memoria + previsualización
-                         de precio en vivo + balanza), CobroVentaPage.tsx (cobro combinado
-                         efectivo/tarjeta/cta.cte/transferencia), VentasListPage.tsx, dinero.ts
+                         de precio en vivo + balanza), CobroVentaPage.tsx (cobro combinado:
+                         efectivo/tarjeta/cta.cte/transferencia/QR), VentasListPage.tsx, dinero.ts,
+                         imprimirTicket.ts, facturarVenta.ts (sólo feature-afip: botón
+                         "Facturar"/"Reintentar"/"Ver factura", ver `API.md` § Facturación ARCA)
     hooks/                # vacío por ahora, hooks reutilizables entre features
     types/
-      api.ts, usuario.ts, persona.ts, articulo.ts, cliente.ts, empleado.ts, venta.ts, caja.ts
+      api.ts, usuario.ts, persona.ts, articulo.ts, cliente.ts, empleado.ts, venta.ts (incluye
+      `ComprobanteVenta` sólo en feature-afip), caja.ts
 ```
 
 **Stack**: Vite + TypeScript + React 19 + React Router 7 + **Mantine** (`@mantine/core`,

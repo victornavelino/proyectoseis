@@ -283,6 +283,182 @@ cookies `SameSite=None`/cross-subdomain.
 
 ---
 
+## DEC-010: Migrar a Django 5.2 (y el bump de dependencias que arrastra), sólo en `feature-afip`
+
+**Decisión**: para poder usar `django-afip` (ver DEC-011), se sube Django de 4.2.30 a 5.2.18 en
+la rama `feature-afip` — `django-afip==14.1.0` lo exige como mínimo. Esto no es un bump aislado:
+arrastra actualizar varias dependencias que fijan su propia compatibilidad con la versión de
+Django o entre sí. `feature-dokploy` (producción) sigue en Django 4.2 hasta que este trabajo se
+mergee.
+
+**Motivo**: no había forma de usar `django-afip` sin subir Django primero — es un requisito duro
+de la librería, no una preferencia.
+
+**Alternativas consideradas**: fijar `django-afip` a una versión vieja compatible con Django
+4.2 — descartada, las versiones viejas de `django-afip` no tienen el soporte de ARCA/RG 4892 (QR
+obligatorio) que se necesita; quedarse en Django 4.2 y escribir la integración con ARCA a mano
+(SOAP/WSFEv1 directo) — descartada, ver DEC-011.
+
+**Implicancias — cada pin de `requirements/base.txt` tiene una razón concreta, no es "lo último
+disponible"**:
+- `social-auth-app-django` sube a `5.9.0`, pero **no** a la última (7.x). Desde la 5.9,
+  `social_django` necesita estar en `INSTALLED_APPS` para que `PythonSocialAuthConfig.ready()`
+  inicialice lo que antes se parchaba al importar el módulo (ver el comentario ya existente en
+  `project/settings/base.py`, `THIRD_PARTY_APPS`) — se agregó. Versiones más nuevas (7.x) tienen
+  cambios de API que rompen `drf_social_oauth2.backends.DjangoOAuth2` (pierde `MissingBackend`,
+  que ese backend necesita) — no vale la pena resolver eso ahora sólo para estar en la última
+  versión.
+- `cryptography` se pinea en `46.0.7`, **no** se sube a la última (50.x disponible). Versiones
+  más nuevas rompen la generación de CSR de `django-afip` (`OpenSSL.crypto.X509Req`, usado para
+  pedir el certificado de ARCA) — confirmado al intentar subir, no es preventivo.
+- `jwcrypto` se pinea en `1.5.8`, **no** a 1.6+. Desde `jwcrypto` 1.5.9, la librería exige
+  `cryptography>=49`, lo que choca directo con el pin de arriba. `django-oauth-toolkit` no fija
+  una versión de `jwcrypto`, así que sin este pin explícito `pip` se lleva la última y rompe la
+  resolución de dependencias.
+- `weasyprint` **baja** de `69.0` a `67.0` — es el único downgrade real del lote. Lo arrastra
+  `django-renderpdf` (usado internamente por `django_afip.pdf.PdfBuilder` para armar el PDF del
+  comprobante), que no soporta weasyprint 69. Antes de aceptar el downgrade se re-renderizó el
+  ticket de cierre de caja (`ticket_cierre_caja.html`) con la 67.0 y se comparó pixel a pixel
+  contra el render conocido con la 69.0 — idéntico, no hay regresión visual en los tickets ya
+  existentes.
+- El resto de los bumps (DRF 3.16.1→3.18.3, `django-oauth-toolkit` 2.4.0→3.4.1, `django-filter`
+  25.1→26.2, `django-import-export`, `django-js-asset`, `django-mptt`) son simplemente lo que
+  pedía la resolución de dependencias al fijar Django 5.2 y los pines de arriba — no hubo una
+  decisión particular en cada uno, sólo se corrió la suite completa de tests después y se verificó
+  que siguiera en verde.
+- Toda esta migración vive sólo en `feature-afip` — fusionarla a `feature-dokploy` significa que
+  producción (3 instancias reales) pasa a correr sobre Django 5.2 de un día para el otro, así que
+  el merge se hace con el mismo cuidado que cualquier cambio que toque producción (confirmación
+  explícita antes de pushear, ver `CLAUDE.md`).
+
+---
+
+## DEC-011: `django-afip` como librería para la facturación ARCA, alcance Factura C / Monotributo
+
+**Decisión**: la emisión de comprobantes fiscales electrónicos se hace con la librería
+`django-afip` (ya probada, mantenida, con modelos Django propios para `TaxPayer`/
+`PointOfSales`/`Receipt`/`ReceiptEntry`/`ReceiptPDF`) en vez de escribir un cliente SOAP propio
+contra WSAA/WSFEv1 de ARCA. El alcance inicial es sólo **Factura C**, sin discriminar IVA, para
+emisores **Monotributo** — los 3 comercios que usan este sistema hoy están en ese régimen.
+
+**Motivo**: `django-afip` ya resuelve, probado y mantenido por terceros, las partes más
+riesgosas de integrar con ARCA: el manejo de WSAA (autenticación por certificado, tickets de
+acceso con expiración), la generación del CSR, el armado del QR que exige la RG 4892, y un
+template de PDF ya armado para Factura C — reimplementar todo eso a mano para un sistema de 3
+comercios chicos no se justifica. Limitar el alcance a Factura C/Monotributo evita diseñar de
+entrada para Responsable Inscripto (Factura A/B con IVA discriminado), que hoy no hace falta.
+
+**Alternativas consideradas**: cliente SOAP propio contra WSFEv1 — descartada, mucho más trabajo
+y riesgo para el mismo resultado; cubrir desde el principio Responsable Inscripto también —
+descartada, ningún cliente actual lo necesita y hubiera complicado el modelo de datos sin un caso
+de uso real que lo pida.
+
+**Implicancias**: si en el futuro un comercio pasa a Responsable Inscripto (o se suma uno nuevo
+que ya lo sea), hay que extender `facturacion/services.py` para discriminar IVA y elegir
+Factura A/B según el `condicion_iva` del cliente — hoy sólo contempla el camino Monotributo
+(`CONDICION_IVA_CLIENTE_ARCA`, ver el módulo).
+
+---
+
+## DEC-012: la emisión del comprobante es a demanda, no automática al cobrar la venta
+
+**Decisión**: `facturacion/services.py::generar_y_emitir_comprobante` se dispara explícitamente
+(botón "Facturar" en el frontend, o acción de admin) — cobrar una venta (`caja/services.py::
+cobrar_venta`) nunca llama a este servicio automáticamente.
+
+**Motivo**: ARCA es un servicio externo (WSAA/WSFEv1) que puede estar caído o responder lento. Si
+la emisión fuera parte del flujo de cobro, una caída de ARCA bloquearía o demoraría el cobro de
+una venta real en el mostrador — inaceptable para un POS en uso real. Separando ambas cosas, el
+cobro siempre funciona (dependa sólo de la base de datos local) y la facturación se reintenta
+después sin afectar la venta ya cobrada.
+
+**Alternativas consideradas**: emisión automática con reintentos en background (ej. una tarea
+async/celery) — descartada por ahora, el proyecto no tiene infraestructura de tareas en segundo
+plano y agregarla sólo para esto es desproporcionado al tamaño del problema; se puede reconsiderar
+más adelante si la emisión manual resulta tediosa en el uso real.
+
+**Implicancias**: `ComprobanteVenta.estado` (`pendiente`/`emitido`/`error`) vive independiente de
+`Venta.cobrada` — una venta puede estar cobrada hace rato sin tener nunca un comprobante, o con
+uno en estado `error` esperando un reintento. El frontend refleja esto con tres estados visuales
+distintos en el botón de facturar (ver `ESTADO.md`).
+
+---
+
+## DEC-013: reparto proporcional del descuento entre los renglones del comprobante
+
+**Decisión**: cuando una venta tiene `descuento` a nivel total, `_crear_entradas_receipt`
+(`facturacion/services.py`) lo reparte proporcionalmente como el campo `discount` de cada
+`ReceiptEntry` (renglón real, un artículo vendido), a prorrata del peso de cada renglón sobre el
+bruto, con el resto del redondeo absorbido por el último renglón.
+
+**Motivo**: se intentó primero representar el descuento como un renglón aparte con precio
+negativo — `django-afip` lo rechaza: `ReceiptEntry` tiene un constraint de base de datos
+(`discount <= quantity * unit_price` por fila, y no admite precios negativos) pensado para que
+cada renglón sea un descuento *sobre ese artículo*, no una línea libre. Un solo artículo además
+puede no alcanzar para "absorber" todo el descuento de la venta si se intentara poner todo en un
+renglón cualquiera.
+
+**Alternativas consideradas**: poner todo el descuento en el primer/último renglón sin prorratear
+— descartada, puede violar el constraint si ese renglón no tiene bruto suficiente; no desglosar
+descuento en el PDF (sólo reflejarlo en el total) — descartada, el PDF debe mostrar de dónde sale
+cada número para que sea un comprobante legible.
+
+**Implicancias**: la suma de `discount` de todos los renglones siempre coincide exactamente (al
+centavo) con `venta.descuento` — verificado con tests que ejercitan el redondeo con montos no
+exactos.
+
+---
+
+## DEC-014: "Consumidor Final sin identificar" (DocTipo 99) para clientes sin DNI numérico válido
+
+**Decisión**: si `Persona.documento_identidad` del cliente de la venta no es un número válido
+(dato de carga rápida para un cliente de mostrador, texto libre), el comprobante se factura con
+DocTipo 99 ("Doc. (Otro)") y DocNro 0 — la combinación estándar de ARCA para "Consumidor Final
+sin identificar" — en vez de fallar.
+
+**Motivo**: `Persona.documento_identidad` es un `CharField` libre (único, pero no validado como
+DNI numérico) — siempre hay un valor no vacío (constraint de base), pero no siempre es un número
+real. Antes de esta decisión, intentar facturar a uno de estos clientes rompía con `ValueError`
+al construir el `Receipt`.
+
+**Alternativas consideradas**: exigir que el cliente tenga un DNI numérico antes de poder
+facturar (bloquear la emisión) — descartada, obligaría a recargar datos de clientes históricos
+sólo para poder facturarles, cuando ARCA ya tiene un código estándar pensado exactamente para
+este caso.
+
+**Implicancias**: ninguna migración de datos necesaria; el comportamiento es automático y
+transparente — el cajero no tiene que saber ni elegir nada distinto al facturar a este tipo de
+cliente.
+
+---
+
+## DEC-015: `feature-afip` como rama larga, separada de `feature-dokploy`, hasta validar contra ARCA real
+
+**Decisión**: todo el trabajo de facturación (DEC-010 a DEC-014) vive en la rama `feature-afip`,
+sin mergear a `feature-dokploy` (producción, con auto-deploy a 3 instancias reales) hasta que se
+cumplan dos condiciones: (1) se haya probado la emisión contra un entorno de pruebas real de ARCA
+(no sólo mocks), y (2) se le haya traído a `feature-afip` el trabajo de producción que le falta
+(diverge de un punto anterior a buena parte de las mejoras de cuenta corriente/tarjeta/QR — ver
+`ROADMAP.md` etapa 20b).
+
+**Motivo**: el bump de Django 5.2 (DEC-010) y una integración externa nueva (ARCA) son dos
+cambios de alto impacto para tocar producción real sin haberlos validado del todo. Mezclar código
+no probado contra el servicio real en la misma rama que corre 3 negocios reales sería asumir un
+riesgo innecesario — no hay apuro de negocio que lo justifique (la facturación ARCA es un
+requisito nuevo, no algo que esté bloqueando el funcionamiento actual del POS).
+
+**Alternativas consideradas**: mergear ya y resolver lo que falte directamente en
+`feature-dokploy` — descartada, mezclaría un bump de Django no probado en producción con
+desarrollo activo de una integración externa nueva, dos fuentes de riesgo a la vez sobre el
+mismo despliegue que usan 3 negocios reales todos los días.
+
+**Implicancias**: cualquiera que trabaje en `feature-afip` debe asumir que **no** tiene todavía
+el estado completo de `feature-dokploy` — antes de agregar algo nuevo ahí, conviene traer primero
+los commits de producción que falten (`git log --oneline feature-afip..feature-dokploy`) para no
+construir sobre una base vieja ni generar un merge más difícil más adelante.
+
+---
+
 ## Decisiones pendientes (a resolver con el usuario cuando corresponda su etapa)
 
 Estas **no son decisiones tomadas**, son los puntos donde la auditoría (o el trabajo de una
