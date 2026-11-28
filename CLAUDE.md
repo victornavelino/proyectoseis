@@ -17,13 +17,15 @@ diaria de mostrador (venta, cobro, caja, cuenta corriente). Historia completa de
   Django 5.2) — todavía **no mergeado** a `feature-dokploy`. Pushear a esta rama es de bajo
   riesgo (no dispara ningún despliegue), tratarlo con más soltura una vez que el humano dio luz
   verde para esa rama en la conversación.
-- **Importante**: `feature-afip` divergió de `feature-dokploy` hace bastante y le faltan ~23
-  commits de producción (cuenta corriente como línea de crédito real, tarjeta con recargo
-  desglosado por plan, medio de pago QR + modelo Banco, comprobantes imprimibles de cuenta
-  corriente, permisos por sección de menú, y más — ver `docs/modernizacion/ROADMAP.md`). Antes de
-  mergear `feature-afip` a `feature-dokploy` hay que traer ese trabajo (merge de
-  `feature-dokploy` hacia `feature-afip`, no al revés) y volver a verificar todo junto — no asumir
-  que `feature-afip` tiene el estado completo de producción.
+- `feature-afip` había divergido de `feature-dokploy` antes de ~23 commits de producción (cuenta
+  corriente como línea de crédito real, tarjeta con recargo desglosado por plan, medio de pago QR
+  + modelo Banco, comprobantes imprimibles de cuenta corriente, permisos por sección de menú, y
+  más). Ese desfasaje **ya se resolvió** (merge de `feature-dokploy` hacia `feature-afip`,
+  2026-11-28, verificado con la suite completa de tests + typecheck/build de frontend): `feature-afip`
+  tiene hoy todo lo de producción más el trabajo de facturación ARCA encima. Igual, antes de
+  asumir que sigue así, confirmar con `git log --oneline feature-afip..feature-dokploy` (debería
+  dar vacío) — si `feature-dokploy` avanzó de nuevo después de esa fecha, va a haber que repetir
+  este merge.
 - Si existe una rama como `sync-afip-dokploy` u otra rama de prueba de merge: puede ser
   **descartable y local-only** (nunca pusheada) — no asumir que representa el estado real de
   nada; confirmar con `git log`/`git branch -a` antes de apoyarse en ella.
@@ -92,4 +94,5 @@ App nueva en `feature-afip` que emite comprobantes fiscales electrónicos (Factu
 comercios Monotributo) contra ARCA vía `django-afip`. Ver `DECISIONES.md` (entradas de
 facturación/AFIP) para el porqué de cada elección, y `API.md` para los endpoints. Pendiente antes
 de ir a producción: credenciales/certificado real de ARCA (sandbox), un entorno de prueba en
-Dokploy apuntando a esta rama, y mergear el trabajo de `feature-dokploy` que le falta (ver arriba).
+Dokploy apuntando a esta rama, y mergear `feature-afip` de vuelta a `feature-dokploy` (con
+confirmación explícita antes de pushear, dispara redeploy de producción).

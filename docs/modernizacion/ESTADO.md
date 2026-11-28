@@ -7,9 +7,11 @@ _Última actualización: 2026-11-28._
 Producción (`feature-dokploy`, 3 instancias reales vía Dokploy) tiene el sistema de mostrador
 completo (venta, cobro combinado con 5 medios de pago, caja, cuenta corriente como línea de
 crédito real, catálogo, promociones, personal, permisos por sección) funcionando y en uso. En
-paralelo, una rama separada (`feature-afip`) tiene un módulo nuevo de facturación electrónica
-ARCA casi terminado a nivel de código, pero **todavía no mergeado a producción** — falta probarlo
-contra ARCA de verdad y traerle el trabajo de producción que le falta (ver abajo).
+paralelo, `feature-afip` tiene ese mismo estado de producción **ya incorporado** (merge de
+`feature-dokploy` hacia `feature-afip` hecho el 2026-11-28, verificado con la suite completa de
+tests + typecheck/build de frontend) más un módulo nuevo de facturación electrónica ARCA casi
+terminado a nivel de código — pero **todavía no mergeado de vuelta a producción**: falta probarlo
+contra ARCA de verdad (ver abajo).
 
 ## Qué hay hecho, en producción (`feature-dokploy`)
 
@@ -41,9 +43,9 @@ incrementales sobre el POS ya en uso real, no como etapas planificadas de antema
 
 ## Qué hay hecho, en progreso (`feature-afip`, NO en producción todavía)
 
-Rama separada que arrancó desde un punto de `feature-dokploy` anterior a buena parte de lo
-listado arriba (cuenta corriente como crédito real, tarjeta con recargo por plan, QR/Banco,
-comprobantes de cuenta corriente, permisos por sección — ver "Qué falta" abajo). Contiene:
+Rama que tiene todo lo de arriba (se le trajo `feature-dokploy` completo el 2026-11-28 — antes
+de esa fecha había divergido y le faltaban ~23 commits de producción) más lo siguiente, propio de
+esta rama:
 
 1. **Migración Django 4.2 → 5.2** (requisito duro de `django-afip`) con el bump de dependencias
    que eso arrastra: DRF, `django-oauth-toolkit`, `django-filter`, `social-auth-app-django`
@@ -74,19 +76,17 @@ comprobantes de cuenta corriente, permisos por sección — ver "Qué falta" aba
 2. **Entorno de prueba en Dokploy** apuntando a `feature-afip`, con su propia base de datos (no
    la de producción) — ver guía dada en conversación, pendiente de ejecutar en el panel real de
    Dokploy (sin acceso a él desde las sesiones de código).
-3. **Traer a `feature-afip` los ~23 commits de `feature-dokploy`** que le faltan (todo lo de
-   cuenta corriente como crédito real, tarjeta con recargo por plan, QR/Banco, comprobantes de
-   cuenta corriente, permisos por sección — `git log --oneline feature-afip..feature-dokploy`)
-   antes de pensar en mergear `feature-afip` de vuelta a producción. El merge se hace trayendo
-   `feature-dokploy` hacia `feature-afip`, no al revés.
-4. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-3, y con confirmación
+3. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-2, y con confirmación
    explícita del usuario antes de pushear a `feature-dokploy` (dispara redeploy a las 3 instancias
-   reales).
-5. Del roadmap original, lo que seguía pendiente ya antes de todo esto y nadie retomó: Stock/
+   reales). Ya no hace falta traer nada de `feature-dokploy` antes (eso se hizo el 2026-11-28) —
+   sólo confirmar que `feature-dokploy` no avanzó de nuevo mientras tanto
+   (`git log --oneline feature-afip..feature-dokploy`, debería dar vacío; si no, repetir el merge
+   en ese sentido antes de ir al revés).
+4. Del roadmap original, lo que seguía pendiente ya antes de todo esto y nadie retomó: Stock/
    Inventario (bloqueado, DEC-004), Reportes/exportaciones, Permisos finos más allá de lo ya hecho,
    Testing de frontend (no hay test runner configurado), Limpieza de código legacy. Ver
    `ROADMAP.md`.
-6. Decisiones pendientes sin urgencia (ver `DECISIONES.md` § Decisiones pendientes): PEND-E
+5. Decisiones pendientes sin urgencia (ver `DECISIONES.md` § Decisiones pendientes): PEND-E
    (compras/proveedores), PEND-I (`drf-social-oauth2` roto, evidencia ya encontrada), PEND-J
    (anular venta cobrada).
 

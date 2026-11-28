@@ -436,10 +436,7 @@ cliente.
 
 **Decisión**: todo el trabajo de facturación (DEC-010 a DEC-014) vive en la rama `feature-afip`,
 sin mergear a `feature-dokploy` (producción, con auto-deploy a 3 instancias reales) hasta que se
-cumplan dos condiciones: (1) se haya probado la emisión contra un entorno de pruebas real de ARCA
-(no sólo mocks), y (2) se le haya traído a `feature-afip` el trabajo de producción que le falta
-(diverge de un punto anterior a buena parte de las mejoras de cuenta corriente/tarjeta/QR — ver
-`ROADMAP.md` etapa 20b).
+cumpla: se haya probado la emisión contra un entorno de pruebas real de ARCA (no sólo mocks).
 
 **Motivo**: el bump de Django 5.2 (DEC-010) y una integración externa nueva (ARCA) son dos
 cambios de alto impacto para tocar producción real sin haberlos validado del todo. Mezclar código
@@ -452,10 +449,16 @@ requisito nuevo, no algo que esté bloqueando el funcionamiento actual del POS).
 desarrollo activo de una integración externa nueva, dos fuentes de riesgo a la vez sobre el
 mismo despliegue que usan 3 negocios reales todos los días.
 
-**Implicancias**: cualquiera que trabaje en `feature-afip` debe asumir que **no** tiene todavía
-el estado completo de `feature-dokploy` — antes de agregar algo nuevo ahí, conviene traer primero
-los commits de producción que falten (`git log --oneline feature-afip..feature-dokploy`) para no
-construir sobre una base vieja ni generar un merge más difícil más adelante.
+**Implicancias**: hasta el 2026-11-28, `feature-afip` había divergido de un punto anterior a
+buena parte de las mejoras de producción (cuenta corriente como crédito real, tarjeta con recargo
+por plan, QR/Banco, comprobantes de cuenta corriente, permisos por sección — ver `ROADMAP.md`
+etapa 20b) y cualquiera que trabajara ahí tenía que asumir que no tenía el estado completo de
+`feature-dokploy`. Ese día se hizo el merge `feature-dokploy` → `feature-afip` (verificado con la
+suite completa de tests + typecheck/build de frontend), así que `feature-afip` ya tiene todo lo
+de producción al día — pero esto se puede volver a desincronizar si `feature-dokploy` sigue
+recibiendo commits mientras `feature-afip` no se mergea de vuelta: conviene repetir el merge en
+este mismo sentido periódicamente (o justo antes de dar por buena la emisión real contra ARCA),
+no asumir que el estado de un día cualquiera sigue vigente.
 
 ---
 
