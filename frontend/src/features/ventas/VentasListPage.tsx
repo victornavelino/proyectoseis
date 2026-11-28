@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ActionIcon, Badge, Button, Container, Group, Modal, Paper, Table, Text, TextInput, Title } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconBan, IconPlus, IconPrinter, IconSearch, IconX } from '@tabler/icons-react'
+import { IconBan, IconPlus, IconPrinter, IconReceipt, IconSearch, IconX } from '@tabler/icons-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { VENTAS_POR_PAGINA, anularVenta, listarVentas } from '../../api/venta'
 import { mensajeDeError } from '../../api/client'
@@ -11,19 +11,37 @@ import EstadoVacio from '../../components/EstadoVacio'
 import Paginador from '../../components/Paginador'
 import type { Venta } from '../../types/venta'
 import { formatearMonto } from './dinero'
+import { facturarVenta, reimprimirComprobante } from './facturarVenta'
 import { abrirTicketParaImprimir } from './imprimirTicket'
 import { MEDIOS_PAGO_INFO } from './mediosPago'
 
-type Accion = 'cobrar' | 'imprimir' | 'anular'
+type Accion = 'cobrar' | 'imprimir' | 'facturar' | 'anular'
 
 /** Acciones disponibles para una venta: cobrar exige el permiso caja.add_cobroventa (ver
  * util.permissions.TienePermiso en el backend); anular sólo antes de cobrarla (y sólo para
- * staff, ver venta.api.VentaViewSet.anular); si ya está cobrada o anulada, sólo se puede
- * reimprimir. */
-function accionesDisponibles(venta: Venta, puedeAnular: boolean, puedeCobrar: boolean): Accion[] {
-  if (venta.anulado || venta.cobrada) return ['imprimir']
+ * staff, ver venta.api.VentaViewSet.anular); facturar sólo tiene sentido ya cobrada (y no
+ * anulada) y exige facturacion.add_comprobanteventa; si ya está cobrada o anulada, cobrar/anular
+ * dejan de estar disponibles. */
+function accionesDisponibles(venta: Venta, puedeAnular: boolean, puedeCobrar: boolean, puedeFacturar: boolean): Accion[] {
+  if (venta.anulado || venta.cobrada) {
+    const acciones: Accion[] = ['imprimir']
+    if (venta.cobrada && !venta.anulado && puedeFacturar) acciones.push('facturar')
+    return acciones
+  }
   const acciones: Accion[] = puedeCobrar ? ['cobrar', 'imprimir'] : ['imprimir']
   return puedeAnular ? [...acciones, 'anular'] : acciones
+}
+
+/** Etiqueta/color del botón de facturar según el estado de `venta.comprobante` (null = nunca se
+ * intentó). */
+function infoBotonFacturar(comprobante: Venta['comprobante']) {
+  if (!comprobante || comprobante.estado === 'pendiente') {
+    return { aria: 'Facturar', color: 'blue' as const }
+  }
+  if (comprobante.estado === 'error') {
+    return { aria: 'Reintentar facturación', color: 'red' as const }
+  }
+  return { aria: 'Ver factura', color: 'green' as const }
 }
 
 export default function VentasListPage() {
@@ -31,6 +49,7 @@ export default function VentasListPage() {
   const puedeAnular = perfil?.is_staff ?? false
   const puedeCobrar = tienePermiso('caja.add_cobroventa')
   const puedeCargarVenta = tienePermiso('venta.add_venta')
+  const puedeFacturar = tienePermiso('facturacion.add_comprobanteventa')
 
   const [ventas, setVentas] = useState<Venta[]>([])
   const [total, setTotal] = useState(0)
@@ -66,7 +85,7 @@ export default function VentasListPage() {
 
   useEffect(() => {
     setFilaSeleccionada(0)
-    setAccion(ventas.length > 0 ? accionesDisponibles(ventas[0], puedeAnular, puedeCobrar)[0] : 'cobrar')
+    setAccion(ventas.length > 0 ? accionesDisponibles(ventas[0], puedeAnular, puedeCobrar, puedeFacturar)[0] : 'cobrar')
     if (ventas.length === 0) return
     // Si el cajero está tipeando en el buscador no le robamos el foco; en cualquier otro caso
     // (entrar a la página, cambiar de página) el foco va a la primera fila para poder navegar
@@ -81,9 +100,30 @@ export default function VentasListPage() {
       navigate(`/ventas/${venta.numero_ticket}/cobrar`)
     } else if (accionAEjecutar === 'anular') {
       setVentaAAnular(venta)
+    } else if (accionAEjecutar === 'facturar') {
+      void ejecutarFacturacion(venta)
     } else {
       void abrirTicketParaImprimir(venta.numero_ticket)
     }
+  }
+
+  // Si ya hay un comprobante EMITIDO, no se vuelve a emitir (el backend lo rechaza): sólo se
+  // reabre el PDF ya generado. En cualquier otro caso (nunca facturada, o quedó en error) se
+  // emite/reintenta — facturarVenta ya se encarga de reusar el mismo Receipt en un reintento.
+  const ejecutarFacturacion = async (venta: Venta) => {
+    if (venta.comprobante?.estado === 'emitido') {
+      if (venta.comprobante.tiene_pdf) {
+        await reimprimirComprobante(venta.comprobante.id)
+      } else {
+        notifications.show({
+          message: 'El comprobante está emitido, pero el PDF todavía no está listo.',
+          color: 'yellow',
+        })
+      }
+      return
+    }
+    await facturarVenta(venta.numero_ticket)
+    setRecarga((n) => n + 1)
   }
 
   const confirmarAnulacion = async () => {
@@ -109,10 +149,10 @@ export default function VentasListPage() {
       const nuevaFila =
         e.key === 'ArrowDown' ? Math.min(filaSeleccionada + 1, ventas.length - 1) : Math.max(filaSeleccionada - 1, 0)
       setFilaSeleccionada(nuevaFila)
-      setAccion(accionesDisponibles(ventas[nuevaFila], puedeAnular, puedeCobrar)[0])
+      setAccion(accionesDisponibles(ventas[nuevaFila], puedeAnular, puedeCobrar, puedeFacturar)[0])
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault()
-      const disponibles = accionesDisponibles(ventas[filaSeleccionada], puedeAnular, puedeCobrar)
+      const disponibles = accionesDisponibles(ventas[filaSeleccionada], puedeAnular, puedeCobrar, puedeFacturar)
       const idx = Math.max(disponibles.indexOf(accion), 0)
       const nuevoIdx = Math.min(Math.max(idx + (e.key === 'ArrowRight' ? 1 : -1), 0), disponibles.length - 1)
       setAccion(disponibles[nuevoIdx])
@@ -175,14 +215,14 @@ export default function VentasListPage() {
             </Table.Thead>
             <Table.Tbody>
               {ventas.map((venta, i) => {
-                const disponibles = accionesDisponibles(venta, puedeAnular, puedeCobrar)
+                const disponibles = accionesDisponibles(venta, puedeAnular, puedeCobrar, puedeFacturar)
                 const seleccionada = i === filaSeleccionada
                 return (
                   <Table.Tr
                     key={venta.numero_ticket}
                     onClick={() => {
                       setFilaSeleccionada(i)
-                      setAccion(accionesDisponibles(venta, puedeAnular, puedeCobrar)[0])
+                      setAccion(accionesDisponibles(venta, puedeAnular, puedeCobrar, puedeFacturar)[0])
                     }}
                     style={{
                       cursor: 'pointer',
@@ -235,6 +275,24 @@ export default function VentasListPage() {
                         >
                           <IconPrinter size={16} />
                         </ActionIcon>
+                        {disponibles.includes('facturar') &&
+                          (() => {
+                            const { aria, color } = infoBotonFacturar(venta.comprobante)
+                            return (
+                              <ActionIcon
+                                color={color}
+                                variant={seleccionada && accion === 'facturar' ? 'filled' : 'subtle'}
+                                aria-label={aria}
+                                title={aria}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void ejecutarFacturacion(venta)
+                                }}
+                              >
+                                <IconReceipt size={16} />
+                              </ActionIcon>
+                            )
+                          })()}
                         {disponibles.includes('anular') && (
                           <ActionIcon
                             color="red"

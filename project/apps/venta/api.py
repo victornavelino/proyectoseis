@@ -40,7 +40,16 @@ class VentaViewSet(viewsets.ReadOnlyModelViewSet):
     # recálculo/validaciones server-side), no un create()/destroy() de CRUD genérico ->
     # ReadOnlyModelViewSet (list/retrieve) + acciones explícitas `crear`/`anular`.
     queryset = Venta.objects.select_related(
-        'cliente__persona', 'empleado__persona', 'usuario', 'sucursal'
+        'cliente__persona',
+        'empleado__persona',
+        'usuario',
+        'sucursal',
+        # Para VentaSerializer.get_comprobante: todas OneToOne, evita N+1 al traer el estado de
+        # facturación junto con el listado.
+        'comprobante',
+        'comprobante__receipt',
+        'comprobante__receipt__receiptpdf',
+        'comprobante__receipt__validation',
     ).prefetch_related(
         'ventaarticulo_set',
         # Sólo para VentaSerializer.get_medios_pago -> sólo hace falta saber si existe alguna

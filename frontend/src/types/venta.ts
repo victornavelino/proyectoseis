@@ -12,6 +12,18 @@ export interface VentaArticulo {
 
 export type MedioDePago = 'efectivo' | 'tarjeta' | 'cuenta_corriente' | 'transferencia' | 'qr'
 
+/** Estado de facturación ARCA de una venta cobrada (ver venta.serializers.VentaSerializer.get_comprobante
+ * y facturacion.serializers.ComprobanteVentaSerializer en el backend). `null` = todavía no se
+ * intentó facturar esta venta. */
+export interface ComprobanteVenta {
+  id: number
+  estado: 'pendiente' | 'emitido' | 'error'
+  mensaje_error: string
+  numero_formateado: string | null
+  cae: string | null
+  tiene_pdf: boolean
+}
+
 export interface Venta {
   numero_ticket: number
   fecha: string
@@ -31,6 +43,7 @@ export interface Venta {
    * venta.api.VentaViewSet.cobrar_venta). Vacío si todavía no se cobró. */
   medios_pago: MedioDePago[]
   articulos: VentaArticulo[]
+  comprobante: ComprobanteVenta | null
 }
 
 /** Línea del carrito en el frontend, antes de mandarla al backend. */

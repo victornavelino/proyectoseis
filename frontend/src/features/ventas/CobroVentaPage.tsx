@@ -25,17 +25,20 @@ import {
   IconCreditCard,
   IconPrinter,
   IconQrcode,
+  IconReceipt,
   IconTransfer,
   IconTrash,
   IconX,
 } from '@tabler/icons-react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { useAuth } from '../../auth/AuthContext'
 import { cobrarVenta, listarPlanesTarjeta, listarTodosLosBancos } from '../../api/caja'
 import { mensajeDeError } from '../../api/client'
 import { obtenerVenta } from '../../api/venta'
 import type { Banco, PlanTarjetaDeCredito } from '../../types/caja'
 import type { Venta } from '../../types/venta'
 import { formatearMonto } from './dinero'
+import { facturarVenta, reimprimirComprobante } from './facturarVenta'
 import { abrirTicketParaImprimir } from './imprimirTicket'
 
 interface PagoEfectivo {
@@ -102,6 +105,8 @@ const QR_STAGING_VACIA: Omit<PagoQr, 'clave'> = {
 export default function CobroVentaPage() {
   const { numeroTicket } = useParams<{ numeroTicket: string }>()
   const navigate = useNavigate()
+  const { tienePermiso } = useAuth()
+  const puedeFacturar = tienePermiso('facturacion.add_comprobanteventa')
 
   const [venta, setVenta] = useState<Venta | null>(null)
   const [planes, setPlanes] = useState<PlanTarjetaDeCredito[]>([])
@@ -358,6 +363,26 @@ export default function CobroVentaPage() {
 
   const nombreBanco = (bancoId: string) => bancos.find((b) => String(b.id) === bancoId)?.nombre || null
 
+  // Mismo criterio que VentasListPage: si ya está EMITIDO sólo reabre el PDF (reemitir lo
+  // rechaza el backend); si no, emite/reintenta. Actualiza `venta.comprobante` en el estado local
+  // con la respuesta -evita tener que volver a pedir toda la venta sólo para refrescar el botón.
+  const ejecutarFacturacion = async () => {
+    if (!venta) return
+    if (venta.comprobante?.estado === 'emitido') {
+      if (venta.comprobante.tiene_pdf) {
+        await reimprimirComprobante(venta.comprobante.id)
+      } else {
+        notifications.show({
+          message: 'El comprobante está emitido, pero el PDF todavía no está listo.',
+          color: 'yellow',
+        })
+      }
+      return
+    }
+    const comprobante = await facturarVenta(venta.numero_ticket)
+    if (comprobante) setVenta((v) => (v ? { ...v, comprobante } : v))
+  }
+
   // Una sola lista de pagos ya cargados (en vez de una lista aparte por método) para que el
   // cajero vea de un vistazo todo lo que se cobró hasta ahora, y pueda quitar cualquier línea.
   const filasPago = [
@@ -428,14 +453,28 @@ export default function CobroVentaPage() {
             {venta.cliente_nombre} — Total {formatearMonto(venta.monto)}
           </Text>
         </div>
-        <ActionIcon
-          variant="subtle"
-          size="lg"
-          aria-label="Imprimir ticket"
-          onClick={() => void abrirTicketParaImprimir(venta.numero_ticket)}
-        >
-          <IconPrinter size={20} />
-        </ActionIcon>
+        <Group gap="xs">
+          <ActionIcon
+            variant="subtle"
+            size="lg"
+            aria-label="Imprimir ticket"
+            onClick={() => void abrirTicketParaImprimir(venta.numero_ticket)}
+          >
+            <IconPrinter size={20} />
+          </ActionIcon>
+          {venta.cobrada && !venta.anulado && puedeFacturar && (
+            <ActionIcon
+              variant="subtle"
+              size="lg"
+              color={venta.comprobante?.estado === 'emitido' ? 'green' : venta.comprobante?.estado === 'error' ? 'red' : 'blue'}
+              aria-label={venta.comprobante?.estado === 'emitido' ? 'Ver factura' : 'Facturar'}
+              title={venta.comprobante?.estado === 'emitido' ? 'Ver factura' : 'Facturar'}
+              onClick={() => void ejecutarFacturacion()}
+            >
+              <IconReceipt size={20} />
+            </ActionIcon>
+          )}
+        </Group>
       </Group>
 
       {venta.anulado && (

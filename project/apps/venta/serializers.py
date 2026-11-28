@@ -37,6 +37,7 @@ class VentaSerializer(serializers.ModelSerializer):
     sucursal_nombre = serializers.CharField(source='sucursal.nombre', read_only=True)
     articulos = VentaArticuloSerializer(source='ventaarticulo_set', many=True, read_only=True)
     medios_pago = serializers.SerializerMethodField()
+    comprobante = serializers.SerializerMethodField()
 
     class Meta:
         model = Venta
@@ -57,8 +58,26 @@ class VentaSerializer(serializers.ModelSerializer):
             'usuario_username',
             'medios_pago',
             'articulos',
+            'comprobante',
         )
         read_only_fields = fields
+
+    def get_comprobante(self, venta):
+        # Sólo lectura acá (duck-typing sobre la relación inversa de facturacion.ComprobanteVenta,
+        # sin importar ese módulo: evitamos acoplar venta -> facturacion). El frontend lo usa
+        # para decidir si mostrar "Facturar", "Reintentar" o "Ver factura" (ver VentasListPage).
+        comprobante = getattr(venta, 'comprobante', None)
+        if comprobante is None:
+            return None
+        receipt = comprobante.receipt
+        return {
+            'id': comprobante.id,
+            'estado': comprobante.estado,
+            'mensaje_error': comprobante.mensaje_error,
+            'numero_formateado': receipt.formatted_number if receipt else None,
+            'cae': receipt.validation.cae if receipt and hasattr(receipt, 'validation') else None,
+            'tiene_pdf': bool(receipt and hasattr(receipt, 'receiptpdf') and receipt.receiptpdf.pdf_file),
+        }
 
     def get_medios_pago(self, venta):
         # El cobro es combinado (venta.services.cobrar_venta: efectivo + tarjeta + cta.
