@@ -147,8 +147,13 @@ export interface ResumenCierreCaja extends Caja {
   egresos: ConceptoImporte[]
   total_egresos: ConceptoImporte
   total_cuenta_corriente: ConceptoImporte
+  total_transferencia: ConceptoImporte
   total_tarjeta: ConceptoImporte
+  /** Mismo total de arriba, desglosado por plan (ej. "Tarjeta - Visa — 3 cuotas"). */
+  tarjeta_por_plan: ConceptoImporte[]
   total_qr: ConceptoImporte
+  /** Mismo total de arriba, desglosado por banco (ej. "QR - Mercado Pago"). */
+  qr_por_banco: ConceptoImporte[]
   /** Monto calculado a partir de los movimientos (mismo valor que `caja_final` una vez cerrada;
    * mientras la caja sigue abierta, `caja_final` todavía no existe y este es el único monto
    * contra el que cotejar el arqueo — ver caja.api.CajaViewSet.previsualizar_cierre). */

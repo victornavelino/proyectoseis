@@ -1,5 +1,6 @@
 import copy
 
+from django.db.models import ProtectedError
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, permissions, status, viewsets
@@ -51,13 +52,15 @@ from caja.utils import (
     calcular_saldo_caja,
     calcular_total_compras_cc,
     calcular_total_compras_qr,
+    calcular_total_compras_qr_por_banco,
     calcular_total_compras_tarjeta,
+    calcular_total_compras_tarjeta_por_plan,
     calcular_total_compras_transf,
     calcular_total_egresos,
     calcular_total_ingresos,
 )
 from util.pdf import render_pdf_response
-from util.permissions import TienePermiso, TienePermisoDeModelo
+from util.permissions import PuedeCrearPeroNoEditarNiBorrar, TienePermiso, TienePermisoDeModelo
 
 
 class BancoViewSet(viewsets.ModelViewSet):
@@ -67,6 +70,16 @@ class BancoViewSet(viewsets.ModelViewSet):
     filter_backends = (filters.SearchFilter,)
     search_fields = ('nombre',)
 
+    def destroy(self, request, *args, **kwargs):
+        # Banco es on_delete=PROTECT en PagoTransferencia/PagoQr/MovimientoCuentaCorriente -sin
+        # este try/except, borrar un banco ya usado en algún pago tira un ProtectedError sin
+        # atrapar y responde 500 en vez de un 400 explicable (mismo criterio que
+        # cuentacorriente.api.CuentaCorrienteViewSet.destroy).
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            raise DRFValidationError('No se puede eliminar: el banco tiene pagos registrados.')
+
 
 class TarjetaDeCreditoViewSet(viewsets.ModelViewSet):
     queryset = TarjetaDeCredito.objects.all()
@@ -75,6 +88,14 @@ class TarjetaDeCreditoViewSet(viewsets.ModelViewSet):
     filter_backends = (filters.SearchFilter,)
     search_fields = ('nombre', 'banco')
 
+    def destroy(self, request, *args, **kwargs):
+        # PlanTarjetaDeCredito.tarjeta es on_delete=PROTECT -no se quiere perder a qué tarjeta
+        # pertenecía un plan ya usado en cobros.
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            raise DRFValidationError('No se puede eliminar: la tarjeta tiene planes registrados.')
+
 
 class PlanTarjetaDeCreditoViewSet(viewsets.ModelViewSet):
     queryset = PlanTarjetaDeCredito.objects.select_related('tarjeta')
@@ -82,6 +103,15 @@ class PlanTarjetaDeCreditoViewSet(viewsets.ModelViewSet):
     permission_classes = (TienePermisoDeModelo,)
     filter_backends = (DjangoFilterBackend,)
     filterset_fields = ('tarjeta',)
+
+    def destroy(self, request, *args, **kwargs):
+        # CuponPagoTarjeta.plan_tarjeta y MovimientoCuentaCorriente.plan_tarjeta son
+        # on_delete=PROTECT -no se quiere perder con qué plan (y qué recargo) se cobró algo ya
+        # registrado, ni en una venta ni en un pago de cuenta corriente.
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            raise DRFValidationError('No se puede eliminar: el plan tiene cobros registrados.')
 
 
 class TipoIngresoViewSet(viewsets.ModelViewSet):
@@ -112,8 +142,11 @@ class MovimientoCajaViewSetMixin:
     - `perform_update`/`perform_destroy` bloquean si el movimiento ya quedó `cerrado` (la caja
       donde vive ya se cerró) — mismo criterio que `has_change_permission`/`has_delete_permission`
       de esos Admin para un usuario no superusuario.
+    - Cualquier autenticado puede crear (el cajero carga el movimiento al momento); corregirlo o
+      borrarlo exige el permiso Django `change_`/`delete_` del modelo -ver
+      `util.permissions.PuedeCrearPeroNoEditarNiBorrar`-, reservado a encargados.
     """
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (PuedeCrearPeroNoEditarNiBorrar,)
     filter_backends = (DjangoFilterBackend, filters.SearchFilter)
     filterset_fields = ('caja',)
     crear_fn = None
@@ -258,8 +291,11 @@ class CajaViewSet(viewsets.ReadOnlyModelViewSet):
         data['egresos'] = calcular_egresos_caja(caja)
         data['total_egresos'] = calcular_total_egresos(caja)
         data['total_cuenta_corriente'] = calcular_total_compras_cc(caja)
+        data['total_transferencia'] = calcular_total_compras_transf(caja)
         data['total_tarjeta'] = calcular_total_compras_tarjeta(caja)
+        data['tarjeta_por_plan'] = calcular_total_compras_tarjeta_por_plan(caja)
         data['total_qr'] = calcular_total_compras_qr(caja)
+        data['qr_por_banco'] = calcular_total_compras_qr_por_banco(caja)
         # `caja_final` (fijado por cerrar_caja) es el arqueo real contado, no el teórico — para
         # "Monto calculado" hay que recalcularlo aparte. calcular_saldo_caja() filtra sólo por
         # caja_id (no por fecha), así que da el mismo resultado de siempre aunque la caja ya
@@ -292,8 +328,11 @@ class CajaViewSet(viewsets.ReadOnlyModelViewSet):
         data['egresos'] = calcular_egresos_caja(caja_al_corte)
         data['total_egresos'] = calcular_total_egresos(caja_al_corte)
         data['total_cuenta_corriente'] = calcular_total_compras_cc(caja_al_corte)
+        data['total_transferencia'] = calcular_total_compras_transf(caja_al_corte)
         data['total_tarjeta'] = calcular_total_compras_tarjeta(caja_al_corte)
+        data['tarjeta_por_plan'] = calcular_total_compras_tarjeta_por_plan(caja_al_corte)
         data['total_qr'] = calcular_total_compras_qr(caja_al_corte)
+        data['qr_por_banco'] = calcular_total_compras_qr_por_banco(caja_al_corte)
         # A diferencia de `_serializar_resumen_cierre`, acá `caja_final` todavía no existe (la
         # caja sigue abierta) -> el monto a cotejar contra el arqueo es `calcular_saldo_caja`
         # (misma fórmula que `cerrar_caja` usa para validar, sin el efecto secundario de marcar
@@ -353,7 +392,9 @@ class CajaViewSet(viewsets.ReadOnlyModelViewSet):
                 'total_ccorrientes': calcular_total_compras_cc(caja),
                 'total_transferencias': calcular_total_compras_transf(caja),
                 'total_tarjetas': calcular_total_compras_tarjeta(caja),
+                'tarjeta_por_plan': calcular_total_compras_tarjeta_por_plan(caja),
                 'total_qr': calcular_total_compras_qr(caja),
+                'qr_por_banco': calcular_total_compras_qr_por_banco(caja),
             },
             show_content_in_browser=True,
         )
