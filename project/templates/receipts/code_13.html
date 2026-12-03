@@ -1,0 +1,55 @@
+{% load moneda django_afip configuracion %}
+{% ticket_ancho_mm as TICKET_ANCHO_MM %}
+<!-- Nota de Crédito C -anula totalmente una Factura C ya emitida (ver
+     facturacion.services.anular_comprobante). Mismo mecanismo de override y mismos motivos que
+     receipts/code_11.html (ticketera térmica, no A4) -ver los comentarios ahí, no repetidos
+     acá. No arma renglones de artículos (facturacion.services._generar_pdf_nota_credito no crea
+     ReceiptEntry para la nota): sólo tiene sentido mostrar a qué factura anula y por cuánto. -->
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+{% include "admin/_ticket_estilos.html" with TICKET_ANCHO_MM=TICKET_ANCHO_MM %}
+<style>
+  .qr { text-align: center; margin: 14px 0 10px; }
+  .qr img { width: 32mm; height: 32mm; }
+  .cae-vto { margin-top: 2px; }
+</style>
+</head>
+<body>
+  <div class="ticket">
+    <p class="titulo">{{ pdf.issuing_name }}</p>
+    <p class="subtitulo">{{ pdf.issuing_address }}</p>
+
+    <div class="fila"><span class="etiqueta">CUIT</span><span>{{ taxpayer.cuit|format_cuit }}</span></div>
+    <div class="fila"><span class="etiqueta">Ingresos Brutos</span><span>{{ pdf.gross_income_condition }}</span></div>
+
+    <div class="divisor">{{ pdf.receipt.receipt_type.description }} &middot; Cód. {{ pdf.receipt.receipt_type.code }}</div>
+    <div class="fila"><span class="etiqueta">Nº</span><span>{{ pdf.receipt.formatted_number }}</span></div>
+    <div class="fila"><span class="etiqueta">Fecha de emisión</span><span>{{ pdf.receipt.issued_date }}</span></div>
+    <div class="fila">
+      <span class="etiqueta">Anula totalmente a</span>
+      <span>Factura C {{ pdf.receipt.related_receipts.first.formatted_number }}</span>
+    </div>
+
+    <div class="divisor">Facturado a</div>
+    <div class="fila"><span class="etiqueta">Cliente</span><span>{{ pdf.client_name }}</span></div>
+    <div class="fila"><span class="etiqueta">Documento</span><span>{{ pdf.receipt.document_type }} {{ pdf.receipt.document_number }}</span></div>
+    <div class="fila"><span class="etiqueta">Condición IVA</span><span>{{ pdf.client_vat_condition }}</span></div>
+
+    <div class="divisor"></div>
+    <div class="total">
+      <span class="etiqueta">TOTAL</span>
+      <span class="importe">{{ pdf.receipt.total_amount|moneda }}</span>
+    </div>
+
+    <div class="qr"><img src="data:image/png;base64,{{ qrcode }}"></div>
+    <div class="fila"><span class="etiqueta">CAE</span><span>{{ pdf.receipt.validation.cae }}</span></div>
+    <div class="fila cae-vto"><span class="etiqueta">Vto. CAE</span><span>{{ pdf.receipt.validation.cae_expiration }}</span></div>
+
+    <p class="pie">
+      Consultas de validez: afip.gob.ar/genericos/consultacae/
+    </p>
+  </div>
+</body>
+</html>

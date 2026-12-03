@@ -28,8 +28,12 @@ from django_afip.models import (
     ReceiptType,
 )
 
+from django.utils import timezone
+
 from cliente.models import Cliente
-from facturacion.exceptions import ComprobanteYaEmitidoError, SinConfiguracionAfipError
+from facturacion.exceptions import (
+    ComprobanteNoEmitidoError, ComprobanteYaAnuladoError, ComprobanteYaEmitidoError, SinConfiguracionAfipError,
+)
 from facturacion.models import ComprobanteVenta
 
 CENTAVO = Decimal('0.01')
@@ -42,6 +46,7 @@ CODIGO_DOCUMENTO_DNI = 96
 CODIGO_DOCUMENTO_SIN_IDENTIFICAR = 99
 CODIGO_MONEDA_PESOS = 'PES'
 CODIGO_FACTURA_C = 11
+CODIGO_NOTA_CREDITO_C = 13
 
 # Mapea Cliente.condicion_iva (el campo que ya se carga al alta del cliente, para otros usos)
 # a los strings de ARCA (django_afip.models.CLIENT_VAT_CONDITIONS) para el PDF -no son
@@ -232,4 +237,96 @@ def generar_y_emitir_comprobante(venta):
         except Exception as exc:
             comprobante.mensaje_error = f'Comprobante emitido, pero no se pudo generar el PDF: {exc}'
     comprobante.save(update_fields=['estado', 'mensaje_error', 'fecha_actualizacion'])
+    return comprobante
+
+
+def _crear_nota_credito(comprobante):
+    """Arma (sin validar todavía) la Nota de Crédito C que anula totalmente la Factura C ya
+    emitida de `comprobante`. Una Factura C con CAE ya otorgado no se puede editar ni "borrar"
+    ante ARCA -la Nota de Crédito es el mecanismo fiscal para compensarla por el mismo importe,
+    referenciándola vía `related_receipts`; el Receipt original queda intacto, sigue EMITIDO.
+
+    Reusa los mismos datos ya cargados en el Receipt original (tipo/número de documento,
+    condición de IVA, moneda) en vez de recalcularlos desde `venta`/`persona` -tienen que
+    coincidir exacto con lo que se declaró en la factura que se está anulando, sin importar si
+    esos datos del cliente cambiaron después."""
+    receipt_original = comprobante.receipt
+    nota_credito = Receipt.objects.create(
+        point_of_sales=receipt_original.point_of_sales,
+        receipt_type=ReceiptType.objects.get(code=CODIGO_NOTA_CREDITO_C),
+        concept=receipt_original.concept,
+        document_type=receipt_original.document_type,
+        document_number=receipt_original.document_number,
+        issued_date=timezone.now().date(),
+        total_amount=receipt_original.total_amount,
+        net_untaxed=0,
+        net_taxed=receipt_original.total_amount,
+        exempt_amount=0,
+        currency=receipt_original.currency,
+        client_vat_condition=receipt_original.client_vat_condition,
+    )
+    nota_credito.related_receipts.add(receipt_original)
+    comprobante.nota_credito = nota_credito
+    comprobante.save(update_fields=['nota_credito'])
+    return nota_credito
+
+
+@transaction.atomic
+def _generar_pdf_nota_credito(nota_credito):
+    """Igual criterio que `_generar_pdf` (atómico, idempotente) pero para la Nota de Crédito.
+    No arma `ReceiptEntry` -no tiene sentido repetir el detalle de artículos de una nota que
+    anula la factura por el total, no por partes- y reusa el `client_name`/`client_vat_condition`
+    ya guardados en el `ReceiptPDF` de la factura original en vez de volver a mirar `venta`."""
+    if hasattr(nota_credito, 'receiptpdf') and nota_credito.receiptpdf.pdf_file:
+        return
+
+    receipt_original = nota_credito.related_receipts.first()
+    pdf_original = receipt_original.receiptpdf
+    pdf = ReceiptPDF.objects.create_for_receipt(
+        nota_credito, client_name=pdf_original.client_name, client_vat_condition=pdf_original.client_vat_condition,
+    )
+    pdf.save_pdf()
+
+
+def anular_comprobante(comprobante):
+    """Anula totalmente, ante ARCA, un comprobante ya EMITIDO -emite una Nota de Crédito C por
+    el mismo importe en vez de intentar revertir la Factura C original (imposible: un CAE ya
+    otorgado es definitivo). Si el intento anterior de anular quedó en error, reintenta sobre
+    la misma Nota de Crédito ya creada en vez de duplicarla -mismo patrón que
+    `generar_y_emitir_comprobante`/`_obtener_o_crear_receipt`.
+
+    No decide nada sobre la Venta ni sobre los movimientos de caja/cuenta corriente que haya
+    generado el cobro -eso es una decisión de negocio aparte (ver DECISIONES.md PEND-J), este
+    service sólo resuelve el lado fiscal: que exista una Nota de Crédito válida para compensar
+    la factura, lo use quien lo use y cuando lo use.
+    """
+    if comprobante.estado != ComprobanteVenta.EMITIDO:
+        raise ComprobanteNoEmitidoError(
+            f'La venta #{comprobante.venta_id} no tiene un comprobante emitido para anular.'
+        )
+    if comprobante.esta_anulado:
+        raise ComprobanteYaAnuladoError(
+            f'La venta #{comprobante.venta_id} ya tiene una nota de crédito emitida.'
+        )
+
+    nota_credito = comprobante.nota_credito or _crear_nota_credito(comprobante)
+
+    # Mismo criterio que en generar_y_emitir_comprobante: una falla de ARCA/red no debe
+    # propagar, se guarda como mensaje de error y se reintenta después sobre la misma nota.
+    try:
+        errores = nota_credito.validate()
+    except Exception as exc:
+        comprobante.mensaje_error_nota_credito = str(exc)
+        comprobante.save(update_fields=['mensaje_error_nota_credito', 'fecha_actualizacion'])
+        return comprobante
+
+    if errores:
+        comprobante.mensaje_error_nota_credito = '; '.join(errores)
+    else:
+        comprobante.mensaje_error_nota_credito = ''
+        try:
+            _generar_pdf_nota_credito(nota_credito)
+        except Exception as exc:
+            comprobante.mensaje_error_nota_credito = f'Nota de crédito emitida, pero no se pudo generar el PDF: {exc}'
+    comprobante.save(update_fields=['mensaje_error_nota_credito', 'fecha_actualizacion'])
     return comprobante

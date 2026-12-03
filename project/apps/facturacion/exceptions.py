@@ -13,3 +13,13 @@ class SinConfiguracionAfipError(FacturacionError):
 
 class ComprobanteYaEmitidoError(FacturacionError):
     """La venta ya tiene un comprobante fiscal emitido, no se puede volver a facturar."""
+
+
+class ComprobanteNoEmitidoError(FacturacionError):
+    """No hay nada que anular: el comprobante nunca llegó a emitirse (quedó en pendiente o
+    error) -una Nota de Crédito sólo tiene sentido contra una Factura con CAE real."""
+
+
+class ComprobanteYaAnuladoError(FacturacionError):
+    """Ya existe una Nota de Crédito validada por ARCA para este comprobante; no se puede
+    anular dos veces el mismo comprobante."""
