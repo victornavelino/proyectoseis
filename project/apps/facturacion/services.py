@@ -17,6 +17,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
 from django_afip.models import (
+    ClientVatCondition,
     ConceptType,
     CurrencyType,
     DocumentType,
@@ -70,14 +71,17 @@ def _resolver_documento_comprador(persona):
 
     `Persona.documento_identidad` es un CharField libre (único, pero no necesariamente un DNI
     válido): un cliente de carga rápida para una venta de mostrador puede tener ahí un valor
-    no numérico (o un número que no es realmente un DNI). Antes esto rompía con un ValueError
-    al hacer `int(...)` a ciegas -se resuelve facturando como "Consumidor Final sin
+    no numérico, o un número que no es realmente un DNI (ej. "0", un placeholder de carga
+    rápida). En cualquiera de los dos casos se factura como "Consumidor Final sin
     identificar" (DocTipo 99, DocNro 0), la combinación que ARCA espera para ese caso, en vez
-    de tirar abajo la emisión.
+    de tirar abajo la emisión -el propio WSFEv1 rechaza (error 10015) un DocTipo distinto de 99
+    con DocNro que no sea mayor a 0, así que no alcanza con que `int(...)` no explote.
     """
     try:
         numero = int(persona.documento_identidad)
     except (TypeError, ValueError):
+        return CODIGO_DOCUMENTO_SIN_IDENTIFICAR, 0
+    if numero <= 0:
         return CODIGO_DOCUMENTO_SIN_IDENTIFICAR, 0
     return CODIGO_DOCUMENTO_DNI, numero
 
@@ -92,6 +96,15 @@ def _obtener_o_crear_receipt(comprobante, venta):
     persona = venta.cliente.persona
     tipo_documento, numero_documento = _resolver_documento_comprador(persona)
     total = venta.monto - venta.descuento
+    # Obligatorio desde la RG 5616 (error 10246 si se omite) -se resuelve con el mismo mapeo
+    # que ya se usaba sólo para el PDF (CONDICION_IVA_CLIENTE_ARCA), ahora también contra la
+    # tabla real que carga `afipmetadata` (ClientVatCondition). Si el `condicion_iva` del
+    # cliente no tiene equivalente en el nomenclador vigente de ARCA (ej. "Responsable No
+    # Inscripto", dado de baja hace años), queda en None y ARCA lo va a rechazar con el mismo
+    # error 10246 -mensaje_error lo deja claro, no hace falta adivinar acá qué poner.
+    condicion_iva_receptor = ClientVatCondition.objects.filter(
+        description=CONDICION_IVA_CLIENTE_ARCA.get(venta.cliente.condicion_iva, 'Consumidor Final'),
+    ).first()
 
     receipt = Receipt.objects.create(
         point_of_sales=punto_venta,
@@ -105,6 +118,7 @@ def _obtener_o_crear_receipt(comprobante, venta):
         net_taxed=total,
         exempt_amount=0,
         currency=CurrencyType.objects.get(code=CODIGO_MONEDA_PESOS),
+        client_vat_condition=condicion_iva_receptor,
     )
     comprobante.receipt = receipt
     comprobante.save(update_fields=['receipt'])

@@ -5,6 +5,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from django_afip.models import (
+    ClientVatCondition,
     ConceptType,
     CurrencyType,
     DocumentType,
@@ -145,6 +146,35 @@ def test_cliente_con_documento_no_numerico_factura_como_consumidor_final_sin_ide
     receipt = comprobante.receipt
     assert receipt.document_type.code == '99'  # "Doc. (Otro)" -> Consumidor Final sin identificar
     assert receipt.document_number == 0
+
+
+@pytest.mark.django_db
+def test_cliente_con_documento_cero_factura_como_consumidor_final_sin_identificar(venta, mocker):
+    # "0" pasa el int(...) sin romper, pero ARCA rechaza (error 10015) un DocTipo distinto de
+    # 99 con DocNro que no sea mayor a 0 -hay que tratarlo igual que un documento no numérico.
+    venta.cliente.persona.documento_identidad = '0'
+    venta.cliente.persona.save()
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
+
+    comprobante = generar_y_emitir_comprobante(venta)
+
+    assert comprobante.estado == ComprobanteVenta.EMITIDO
+    receipt = comprobante.receipt
+    assert receipt.document_type.code == '99'
+    assert receipt.document_number == 0
+
+
+@pytest.mark.django_db
+def test_establece_la_condicion_iva_del_receptor_segun_rg_5616(venta, mocker):
+    # Obligatorio desde la RG 5616 (error 10246 si se omite) -se resuelve con la misma tabla
+    # que carga `afipmetadata` en los entornos reales (acá, a mano, sin red).
+    ClientVatCondition.objects.create(code='5', description='Consumidor Final', cmp_clase='B/C')
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
+
+    comprobante = generar_y_emitir_comprobante(venta)
+
+    assert comprobante.estado == ComprobanteVenta.EMITIDO
+    assert comprobante.receipt.client_vat_condition.description == 'Consumidor Final'
 
 
 @pytest.mark.django_db
