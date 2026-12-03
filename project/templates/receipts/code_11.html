@@ -1,0 +1,93 @@
+{% load moneda django_afip configuracion %}
+{% ticket_ancho_mm as TICKET_ANCHO_MM %}
+<!-- Pisa la plantilla de Factura C que trae `django-afip` (receipts/code_11.html): esa viene
+     pensada para hoja A4, y las 3 instancias de este sistema sólo tienen ticketera térmica -una
+     factura A4 no entra en el rollo e imprime cortada. Mismo mecanismo de override por ruta que
+     usa Django para cualquier app (TEMPLATES[0].DIRS, ver settings/base.py, se busca ANTES que
+     los templates de las apps instaladas) -no hay nada que configurar en `django-afip` para
+     esto. No sigue la estética de ticket_venta.html/ticket_cierre_caja.html a propósito (no
+     hace falta que coincida), pero sí reusa `_ticket_estilos.html` (mismo ancho real de rollo,
+     mismo criterio de "todo negro puro" para que la ticketera no pierda grises, mismo margen de
+     pie para el corte del rodillo) en vez de reinventar esas reglas, ya resueltas y probadas en
+     los demás tickets.
+
+     IMPORTANTE: a diferencia de los demás tickets (que se renderizan con `render_to_string(...,
+     request=request)`, ver util/pdf.py), este lo renderiza `django_renderpdf.helpers.render_pdf`
+     con un `Template.render(context)` de un dict plano, SIN request -> el context processor
+     `core.context_processors.nombre_negocio` no corre acá. Por eso `TICKET_ANCHO_MM` se resuelve
+     con el tag `ticket_ancho_mm` (core/templatetags/configuracion.py) en vez de venir solo en el
+     contexto, y se lo pasamos a mano al `include` de abajo. -->
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+{% include "admin/_ticket_estilos.html" with TICKET_ANCHO_MM=TICKET_ANCHO_MM %}
+<style>
+  /* Lo que no cubre _ticket_estilos.html (pensado para tickets de venta/cierre, sin estos
+     datos fiscales) -mismas clases ya definidas ahí (.fila, .divisor, .articulo*, .total,
+     .pie) para la parte que sí coincide. */
+  .qr { text-align: center; margin: 14px 0 10px; }
+  .qr img { width: 32mm; height: 32mm; }
+  .cae-vto { margin-top: 2px; }
+</style>
+</head>
+<body>
+  {% for page, page_entries in entries.items %}
+  <div class="ticket">
+    <p class="titulo">{{ pdf.issuing_name }}</p>
+    <p class="subtitulo">{{ pdf.issuing_address }}</p>
+
+    <div class="fila"><span class="etiqueta">CUIT</span><span>{{ taxpayer.cuit|format_cuit }}</span></div>
+    <div class="fila"><span class="etiqueta">Ingresos Brutos</span><span>{{ pdf.gross_income_condition }}</span></div>
+    <div class="fila"><span class="etiqueta">Inicio actividades</span><span>{{ taxpayer.active_since }}</span></div>
+
+    <div class="divisor">{{ pdf.receipt.receipt_type.description }} &middot; Cód. {{ pdf.receipt.receipt_type.code }}</div>
+    <div class="fila"><span class="etiqueta">Nº</span><span>{{ pdf.receipt.formatted_number }}</span></div>
+    <div class="fila"><span class="etiqueta">Fecha de emisión</span><span>{{ pdf.receipt.issued_date }}</span></div>
+
+    {% if not pdf.receipt.concept.code == "1" %}
+    <div class="fila"><span class="etiqueta">Período</span><span>{{ pdf.receipt.service_start }} al {{ pdf.receipt.service_end }}</span></div>
+    <div class="fila"><span class="etiqueta">Vencimiento</span><span>{{ pdf.receipt.expiration_date }}</span></div>
+    {% endif %}
+
+    <div class="divisor">Facturado a</div>
+    <div class="fila"><span class="etiqueta">Cliente</span><span>{{ pdf.client_name }}</span></div>
+    <div class="fila"><span class="etiqueta">Documento</span><span>{{ pdf.receipt.document_type }} {{ pdf.receipt.document_number }}</span></div>
+    <div class="fila"><span class="etiqueta">Condición IVA</span><span>{{ pdf.client_vat_condition }}</span></div>
+    <div class="fila"><span class="etiqueta">Condición de pago</span><span>{{ pdf.sales_terms }}</span></div>
+
+    <div class="divisor">Artículos</div>
+    {% if page != 1 %}
+    <div class="fila"><span class="etiqueta">Subtotal anterior</span><span>{{ page_entries.previous_subtotal|moneda }}</span></div>
+    {% endif %}
+    {% for entry in page_entries.entries %}
+    <div class="articulo">
+      <div class="articulo-fila">
+        <span class="nombre-articulo">{{ entry.description }}</span>
+        <span class="articulo-importe">{{ entry.total_price|moneda }}</span>
+      </div>
+      <div class="articulo-detalle">{{ entry.quantity|floatformat:"-3" }} x {{ entry.unit_price|moneda }}</div>
+    </div>
+    {% endfor %}
+
+    <div class="divisor"></div>
+    {% if forloop.last %}
+    <div class="total">
+      <span class="etiqueta">TOTAL</span>
+      <span class="importe">{{ pdf.receipt.total_amount|moneda }}</span>
+    </div>
+    {% else %}
+    <div class="fila"><span class="etiqueta">Subtotal</span><span>{{ page_entries.subtotal|moneda }}</span></div>
+    {% endif %}
+
+    <div class="qr"><img src="data:image/png;base64,{{ qrcode }}"></div>
+    <div class="fila"><span class="etiqueta">CAE</span><span>{{ pdf.receipt.validation.cae }}</span></div>
+    <div class="fila cae-vto"><span class="etiqueta">Vto. CAE</span><span>{{ pdf.receipt.validation.cae_expiration }}</span></div>
+
+    <p class="pie">
+      Consultas de validez: afip.gob.ar/genericos/consultacae/
+    </p>
+  </div>
+  {% endfor %}
+</body>
+</html>
