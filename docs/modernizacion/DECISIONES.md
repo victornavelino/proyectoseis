@@ -462,6 +462,34 @@ no asumir que el estado de un día cualquiera sigue vigente.
 
 ---
 
+## DEC-016: `django-afip` necesita un volumen persistente para `MEDIA_ROOT` en Dokploy
+
+**Hallazgo** (no una decisión tomada, un requisito de infraestructura descubierto probando en
+`devcarniceria`): la clave privada y el certificado del `TaxPayer` (`afip/taxpayers/keys/` y
+`afip/taxpayers/certs/`), más cada PDF de comprobante generado (`afip/receipts/`), se guardan
+como archivos reales en disco bajo `MEDIA_ROOT` (`/opt/carniceriavv/media/` dentro del
+contenedor, ver `DJANGO_MEDIA_ROOT`/`MEDIA_ROOT` en `project/settings/base.py`) — no en la base
+de datos. Sin un volumen persistente mapeado a esa carpeta en Dokploy, **cada redeploy arranca
+con el filesystem vacío** y se pierde todo lo subido antes (certificado incluido): pasó en
+`devcarniceria` al redeployar para traer la migración de `anular_comprobante` -el certificado de
+homologación que ya estaba cargado desapareció, y hubo que rehacer todo el trámite de WSASS de
+nuevo.
+
+**Por qué nadie lo había necesitado antes**: ninguna otra app de este proyecto guarda archivos
+subidos por el usuario en disco — los PDFs de tickets/comprobantes de cuenta corriente
+(`venta`/`cuentacorriente`) se generan al vuelo y se devuelven como `HttpResponse` en la misma
+request (`util/pdf.py`), nunca se persisten a `MEDIA_ROOT`. `django-afip` es la primera
+funcionalidad de todo el sistema que necesita almacenamiento de archivos realmente persistente
+entre despliegues.
+
+**Pendiente antes de mergear `feature-afip` a `feature-dokploy` y cargar certificados reales**:
+agregar un volumen persistente (named volume o bind mount, cualquiera sirve) mapeado al
+`MEDIA_ROOT` del contenedor en **las 3 instancias de producción**, no sólo en el entorno de
+prueba — si no, el primer redeploy después de cargar el certificado real de ARCA de cada comercio
+se lo comería igual que pasó acá, y habría que rehacer el trámite con ARCA por cada negocio.
+
+---
+
 ## Decisiones pendientes (a resolver con el usuario cuando corresponda su etapa)
 
 Estas **no son decisiones tomadas**, son los puntos donde la auditoría (o el trabajo de una

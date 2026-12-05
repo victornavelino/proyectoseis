@@ -76,19 +76,24 @@ esta rama:
 2. **Entorno de prueba en Dokploy** apuntando a `feature-afip`, con su propia base de datos (no
    la de producción) — ver guía dada en conversación, pendiente de ejecutar en el panel real de
    Dokploy (sin acceso a él desde las sesiones de código).
-3. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-2, y con confirmación
+3. **Agregar un volumen persistente para `MEDIA_ROOT`** (`/opt/carniceriavv/media/`) a **las 3
+   instancias de producción** en Dokploy, antes de cargar ahí los certificados reales de ARCA —
+   ver DEC-016. Sin esto, cualquier redeploy posterior a cargar el certificado real lo borra (pasó
+   en `devcarniceria`, obligó a rehacer todo el trámite de WSASS).
+4. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-3, y con confirmación
    explícita del usuario antes de pushear a `feature-dokploy` (dispara redeploy a las 3 instancias
    reales). Ya no hace falta traer nada de `feature-dokploy` antes (eso se hizo el 2026-11-28) —
    sólo confirmar que `feature-dokploy` no avanzó de nuevo mientras tanto
    (`git log --oneline feature-afip..feature-dokploy`, debería dar vacío; si no, repetir el merge
    en ese sentido antes de ir al revés).
-4. Del roadmap original, lo que seguía pendiente ya antes de todo esto y nadie retomó: Stock/
+5. Del roadmap original, lo que seguía pendiente ya antes de todo esto y nadie retomó: Stock/
    Inventario (bloqueado, DEC-004), Reportes/exportaciones, Permisos finos más allá de lo ya hecho,
    Testing de frontend (no hay test runner configurado), Limpieza de código legacy. Ver
    `ROADMAP.md`.
-5. Decisiones pendientes sin urgencia (ver `DECISIONES.md` § Decisiones pendientes): PEND-E
+6. Decisiones pendientes sin urgencia (ver `DECISIONES.md` § Decisiones pendientes): PEND-E
    (compras/proveedores), PEND-I (`drf-social-oauth2` roto, evidencia ya encontrada), PEND-J
-   (anular venta cobrada).
+   (anular venta cobrada — sólo la parte de venta/caja/cta.cte.: el lado fiscal ya está resuelto,
+   ver `facturacion.services.anular_comprobante`).
 
 ## Cómo continuar
 
