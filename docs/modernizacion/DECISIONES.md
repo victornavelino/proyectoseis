@@ -488,6 +488,25 @@ agregar un volumen persistente (named volume o bind mount, cualquiera sirve) map
 prueba — si no, el primer redeploy después de cargar el certificado real de ARCA de cada comercio
 se lo comería igual que pasó acá, y habría que rehacer el trámite con ARCA por cada negocio.
 
+**Trampa adicional encontrada al agregar el volumen en `devcarniceria` (anotar para repetir en las
+3 instancias reales)**: un volumen/mount nuevo en Dokploy queda montado con dueño `root:root` y
+permisos `755` por defecto. El contenedor corre como el usuario no-root `app` (`USER app` en el
+`Dockerfile`), así que sin ajustar el dueño, cualquier escritura a `MEDIA_ROOT` (clave, certificado,
+CSR, PDFs) revienta con `PermissionError` → Server Error 500 — exactamente lo que pasó con
+"Generar clave" en el admin, con un log de aspecto inocente (`Tried to generate key for a taxpayer
+that already had one`, un no-op previo sin relación) que no ayudaba a verlo. Se confirma con
+`docker exec -it <container_id> ls -la /opt/carniceriavv/media` (dueño `root root`) y se arregla
+una sola vez, inmediatamente después de agregar el volumen y antes de cargar ningún certificado,
+corriendo como root dentro del contenedor (Swarm lo permite con `-u root` en `docker exec`):
+
+```
+docker exec -u root -it <container_id> chown -R app:app /opt/carniceriavv/media
+```
+
+Hay que repetir este `chown` en cada una de las 3 instancias de producción la primera vez que se
+les agregue el volumen — si no, el primer intento de generar clave/certificado/CSR real de cada
+negocio va a dar el mismo 500.
+
 ---
 
 ## Decisiones pendientes (a resolver con el usuario cuando corresponda su etapa)

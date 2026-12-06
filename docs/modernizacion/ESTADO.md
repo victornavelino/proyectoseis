@@ -79,7 +79,11 @@ esta rama:
 3. **Agregar un volumen persistente para `MEDIA_ROOT`** (`/opt/carniceriavv/media/`) a **las 3
    instancias de producción** en Dokploy, antes de cargar ahí los certificados reales de ARCA —
    ver DEC-016. Sin esto, cualquier redeploy posterior a cargar el certificado real lo borra (pasó
-   en `devcarniceria`, obligó a rehacer todo el trámite de WSASS).
+   en `devcarniceria`, obligó a rehacer todo el trámite de WSASS). **Al agregar el volumen, correr
+   también** `docker exec -u root -it <container_id> chown -R app:app /opt/carniceriavv/media`
+   **inmediatamente** — el volumen nuevo queda `root:root` por defecto y el contenedor corre como
+   usuario no-root, así que sin este paso cualquier escritura (clave/certificado/CSR/PDF) da
+   Server Error 500 (ver DEC-016, pasó en `devcarniceria`).
 4. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-3, y con confirmación
    explícita del usuario antes de pushear a `feature-dokploy` (dispara redeploy a las 3 instancias
    reales). Ya no hace falta traer nada de `feature-dokploy` antes (eso se hizo el 2026-11-28) —
