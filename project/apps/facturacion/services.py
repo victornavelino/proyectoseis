@@ -13,6 +13,7 @@ sobre la misma venta, que reutiliza el Receipt ya creado en vez de duplicarlo-.
 IMPORTANTE: `Receipt.validate()` (django_afip) levanta RuntimeError si se la llama dentro de
 una transacción -por eso nada de esta función corre dentro de `transaction.atomic`-.
 """
+from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
@@ -47,6 +48,12 @@ CODIGO_DOCUMENTO_SIN_IDENTIFICAR = 99
 CODIGO_MONEDA_PESOS = 'PES'
 CODIGO_FACTURA_C = 11
 CODIGO_NOTA_CREDITO_C = 13
+
+# ARCA rechaza (error 10016) un CbteFch fuera de N-5/N+5 días de la fecha de envío. Como la
+# emisión es a demanda (no automática al cobrar, ver docstring del módulo), puede pasar más de
+# 5 días entre la venta y el momento de facturarla -ahí ya no se puede declarar la fecha real
+# de la venta, se cae al límite más cercano permitido (ver _resolver_fecha_comprobante).
+DIAS_TOLERANCIA_FECHA_COMPROBANTE = 5
 
 # Mapea Cliente.condicion_iva (el campo que ya se carga al alta del cliente, para otros usos)
 # a los strings de ARCA (django_afip.models.CLIENT_VAT_CONDITIONS) para el PDF -no son
@@ -91,6 +98,17 @@ def _resolver_documento_comprador(persona):
     return CODIGO_DOCUMENTO_DNI, numero
 
 
+def _resolver_fecha_comprobante(venta):
+    """La fecha del comprobante (`issued_date`/CbteFch) es la de la venta, salvo que ya haya
+    quedado fuera del rango que ARCA acepta (ver DIAS_TOLERANCIA_FECHA_COMPROBANTE) -en ese
+    caso se usa el límite más antiguo todavía permitido en vez de la fecha real de la venta,
+    para poder facturarla igual (facturar más tarde con una fecha distinta a la de la venta es
+    preferible a no poder facturarla nunca)."""
+    fecha_venta = venta.fecha.date()
+    limite_minimo = timezone.now().date() - timedelta(days=DIAS_TOLERANCIA_FECHA_COMPROBANTE)
+    return max(fecha_venta, limite_minimo)
+
+
 def _obtener_o_crear_receipt(comprobante, venta):
     """Devuelve el Receipt a validar para este comprobante: el que ya tenía (reintento de un
     ERROR anterior) o uno nuevo armado a partir de la venta."""
@@ -117,7 +135,7 @@ def _obtener_o_crear_receipt(comprobante, venta):
         concept=ConceptType.objects.get(code=CODIGO_CONCEPTO_PRODUCTOS),
         document_type=DocumentType.objects.get(code=tipo_documento),
         document_number=numero_documento,
-        issued_date=venta.fecha.date(),
+        issued_date=_resolver_fecha_comprobante(venta),
         total_amount=total,
         net_untaxed=0,
         net_taxed=total,

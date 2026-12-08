@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -175,6 +175,29 @@ def test_establece_la_condicion_iva_del_receptor_segun_rg_5616(venta, mocker):
 
     assert comprobante.estado == ComprobanteVenta.EMITIDO
     assert comprobante.receipt.client_vat_condition.description == 'Consumidor Final'
+
+
+@pytest.mark.django_db
+def test_venta_reciente_factura_con_la_fecha_real_de_la_venta(venta, mocker):
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
+
+    comprobante = generar_y_emitir_comprobante(venta)
+
+    assert comprobante.receipt.issued_date == venta.fecha.date()
+
+
+@pytest.mark.django_db
+def test_venta_vieja_factura_con_la_fecha_limite_que_acepta_arca(venta, mocker):
+    # ARCA rechaza (error 10016) un CbteFch de mas de 5 dias en el pasado -facturar una venta
+    # vieja (la emision es a demanda, puede pasar mucho tiempo) tiene que caer al limite mas
+    # antiguo permitido en vez de mandar la fecha real de la venta.
+    venta.fecha = timezone.now() - timedelta(days=30)
+    venta.save()
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
+
+    comprobante = generar_y_emitir_comprobante(venta)
+
+    assert comprobante.receipt.issued_date == (timezone.now() - timedelta(days=5)).date()
 
 
 @pytest.mark.django_db
