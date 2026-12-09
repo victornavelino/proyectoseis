@@ -90,6 +90,13 @@ esta rama:
    sólo confirmar que `feature-dokploy` no avanzó de nuevo mientras tanto
    (`git log --oneline feature-afip..feature-dokploy`, debería dar vacío; si no, repetir el merge
    en ese sentido antes de ir al revés).
+   - **Después de ese merge/deploy**, otorgar a mano el permiso `usuario.ver_seccion_facturacion`
+     ("Puede ver la sección Facturación del menú") al grupo de los cajeros en **cada una de las 3
+     instancias de producción** (`/admin/auth/group/`) — es un permiso nuevo (sección
+     "Facturación" del menú, listado + anular comprobantes), sólo lo tiene automático el grupo
+     "Acceso completo (staff)"; el grupo real de cajeros en cada negocio puede no llamarse igual
+     que el "Acceso operativo (ventas y caja)" definido en código, confirmar el nombre real en
+     cada base antes de tildarlo.
 5. Del roadmap original, lo que seguía pendiente ya antes de todo esto y nadie retomó: Stock/
    Inventario (bloqueado, DEC-004), Reportes/exportaciones, Permisos finos más allá de lo ya hecho,
    Testing de frontend (no hay test runner configurado), Limpieza de código legacy. Ver
