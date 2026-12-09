@@ -21,6 +21,7 @@ class Usuario(AbstractUser):
             ('ver_seccion_personal', 'Puede ver la sección Personal del menú'),
             ('ver_seccion_promociones', 'Puede ver la sección Promociones del menú'),
             ('ver_seccion_caja', 'Puede ver la sección Caja del menú'),
+            ('ver_seccion_facturacion', 'Puede ver la sección Facturación del menú'),
         ]
 
     empleado = models.ForeignKey(Empleado, on_delete=models.CASCADE, null=True, verbose_name='Empleado')

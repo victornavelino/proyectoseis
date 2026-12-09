@@ -24,6 +24,7 @@ import {
   IconChevronDown,
   IconCreditCard,
   IconDiscount2,
+  IconFileInvoice,
   IconGift,
   IconHome2,
   IconId,
@@ -72,6 +73,7 @@ const GATE_CATALOGO = 'usuario.ver_seccion_catalogo'
 const GATE_PERSONAL = 'usuario.ver_seccion_personal'
 const GATE_PROMOCIONES = 'usuario.ver_seccion_promociones'
 const GATE_CAJA = 'usuario.ver_seccion_caja'
+const GATE_FACTURACION = 'usuario.ver_seccion_facturacion'
 
 const NAV: { titulo: string; items: ItemNav[] }[] = [
   {
@@ -244,6 +246,18 @@ const NAV: { titulo: string; items: ItemNav[] }[] = [
         icon: IconBuildingBank,
         seccion: 'Caja',
         requierePermiso: GATE_CAJA,
+      },
+    ],
+  },
+  {
+    titulo: 'Facturación',
+    items: [
+      {
+        to: '/facturacion',
+        label: 'Comprobantes',
+        icon: IconFileInvoice,
+        seccion: 'Facturación',
+        requierePermiso: GATE_FACTURACION,
       },
     ],
   },

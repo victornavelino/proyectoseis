@@ -26,6 +26,7 @@ import CuentasCorrientesPage from './features/cuentacorriente/CuentasCorrientesP
 import EmpleadosPage from './features/empleados/EmpleadosPage'
 import SucursalesPage from './features/empleados/SucursalesPage'
 import InicioPage from './features/inicio/InicioPage'
+import FacturacionListPage from './features/facturacion/FacturacionListPage'
 import DescuentosPage from './features/promociones/DescuentosPage'
 import PromocionesPage from './features/promociones/PromocionesPage'
 import UsuariosPage from './features/usuarios/UsuariosPage'
@@ -57,6 +58,7 @@ const GATE_CATALOGO = 'usuario.ver_seccion_catalogo'
 const GATE_PERSONAL = 'usuario.ver_seccion_personal'
 const GATE_PROMOCIONES = 'usuario.ver_seccion_promociones'
 const GATE_CAJA = 'usuario.ver_seccion_caja'
+const GATE_FACTURACION = 'usuario.ver_seccion_facturacion'
 
 const RUTAS: { path: string; element: ReactNode; requierePermiso?: string; fallbackSiSinAcceso?: string }[] = [
   // Todo el mundo cae acá después de loguearse, tenga o no el permiso de Dashboard — por eso el
@@ -90,6 +92,7 @@ const RUTAS: { path: string; element: ReactNode; requierePermiso?: string; fallb
   { path: '/caja/tipos-ingreso', element: <TiposIngresoPage />, requierePermiso: GATE_CAJA },
   { path: '/caja/tipos-gasto', element: <TiposGastoPage />, requierePermiso: GATE_CAJA },
   { path: '/caja/bancos', element: <BancosPage />, requierePermiso: GATE_CAJA },
+  { path: '/facturacion', element: <FacturacionListPage />, requierePermiso: GATE_FACTURACION },
 ]
 
 export default function App() {

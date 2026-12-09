@@ -61,6 +61,7 @@ PERMISOS_SECCIONES_MENU = (
     ('usuario', 'usuario', 'ver_seccion_personal'),
     ('usuario', 'usuario', 'ver_seccion_promociones'),
     ('usuario', 'usuario', 'ver_seccion_caja'),
+    ('usuario', 'usuario', 'ver_seccion_facturacion'),
 )
 
 

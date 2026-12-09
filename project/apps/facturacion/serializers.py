@@ -11,12 +11,22 @@ class ComprobanteVentaSerializer(serializers.ModelSerializer):
     numero_nota_credito = serializers.CharField(source='nota_credito.formatted_number', read_only=True, default=None)
     cae_nota_credito = serializers.CharField(source='nota_credito.validation.cae', read_only=True, default=None)
     tiene_pdf_nota_credito = serializers.SerializerMethodField()
+    # Resumen de la venta -evita que el frontend tenga que pedir cada Venta aparte sólo para
+    # mostrar el listado de comprobantes (ticket/cliente/monto).
+    numero_ticket = serializers.IntegerField(source='venta.numero_ticket', read_only=True)
+    venta_fecha = serializers.DateTimeField(source='venta.fecha', read_only=True)
+    venta_monto = serializers.DecimalField(source='venta.monto', max_digits=12, decimal_places=2, read_only=True)
+    cliente_nombre = serializers.CharField(source='venta.cliente.persona.obtener_nombre_completo', read_only=True)
 
     class Meta:
         model = ComprobanteVenta
         fields = (
             'id',
             'venta',
+            'numero_ticket',
+            'venta_fecha',
+            'venta_monto',
+            'cliente_nombre',
             'estado',
             'mensaje_error',
             'numero_formateado',

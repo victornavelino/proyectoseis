@@ -24,6 +24,31 @@ export interface ComprobanteVenta {
   tiene_pdf: boolean
 }
 
+/** Forma completa de un comprobante (ver facturacion.serializers.ComprobanteVentaSerializer en
+ * el backend) — para la pantalla dedicada de Facturación (listado de todos los comprobantes,
+ * con acción de anular). Distinto del `ComprobanteVenta` de arriba (ese es el resumen recortado
+ * que viaja embebido en `Venta.comprobante`, sin los campos de nota de crédito). */
+export interface ComprobanteVentaDetalle {
+  id: number
+  venta: number
+  numero_ticket: number
+  venta_fecha: string
+  venta_monto: string
+  cliente_nombre: string
+  estado: 'pendiente' | 'emitido' | 'error'
+  mensaje_error: string
+  numero_formateado: string | null
+  cae: string | null
+  tiene_pdf: boolean
+  anulado: boolean
+  numero_nota_credito: string | null
+  cae_nota_credito: string | null
+  tiene_pdf_nota_credito: boolean
+  mensaje_error_nota_credito: string
+  fecha_creacion: string
+  fecha_actualizacion: string
+}
+
 export interface Venta {
   numero_ticket: number
   fecha: string

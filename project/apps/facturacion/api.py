@@ -18,9 +18,9 @@ class ComprobanteVentaViewSet(viewsets.ReadOnlyModelViewSet):
     # 'emitir', que delega en facturacion.services.generar_y_emitir_comprobante; ídem 'anular'
     # con facturacion.services.anular_comprobante.
     queryset = ComprobanteVenta.objects.select_related(
-        'venta', 'receipt', 'receipt__validation', 'receipt__receiptpdf',
+        'venta', 'venta__cliente__persona', 'receipt', 'receipt__validation', 'receipt__receiptpdf',
         'nota_credito', 'nota_credito__validation', 'nota_credito__receiptpdf',
-    )
+    ).order_by('-fecha_creacion')
     serializer_class = ComprobanteVentaSerializer
     permission_classes = (permissions.IsAuthenticated,)
     filter_backends = (DjangoFilterBackend,)
