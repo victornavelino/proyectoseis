@@ -389,23 +389,47 @@ distintos en el botón de facturar (ver `ESTADO.md`).
 **Decisión**: cuando una venta tiene `descuento` a nivel total, `_crear_entradas_receipt`
 (`facturacion/services.py`) lo reparte proporcionalmente como el campo `discount` de cada
 `ReceiptEntry` (renglón real, un artículo vendido), a prorrata del peso de cada renglón sobre el
-bruto, con el resto del redondeo absorbido por el último renglón.
+bruto, con el resto del redondeo absorbido primero por el último renglón y, si ese renglón no
+tiene bruto suficiente para absorberlo todo (ver más abajo), empujado hacia atrás a los
+renglones anteriores que todavía tengan margen.
 
 **Motivo**: se intentó primero representar el descuento como un renglón aparte con precio
-negativo — `django-afip` lo rechaza: `ReceiptEntry` tiene un constraint de base de datos
-(`discount <= quantity * unit_price` por fila, y no admite precios negativos) pensado para que
-cada renglón sea un descuento *sobre ese artículo*, no una línea libre. Un solo artículo además
-puede no alcanzar para "absorber" todo el descuento de la venta si se intentara poner todo en un
-renglón cualquiera.
+negativo — se descartó: `ReceiptEntry` no admite precios negativos, y la intención es que cada
+renglón sea un descuento *sobre ese artículo*, no una línea libre (`discount` tiene un
+`MinValueValidator(0)`; no hay, en cambio, ningún constraint real de `django-afip` que impida
+`discount > quantity * unit_price` en una fila -se pensaba que sí, corregido más abajo). Un solo
+artículo además puede no alcanzar para "absorber" todo el descuento de la venta si se intentara
+poner todo en un renglón cualquiera.
 
 **Alternativas consideradas**: poner todo el descuento en el primer/último renglón sin prorratear
-— descartada, puede violar el constraint si ese renglón no tiene bruto suficiente; no desglosar
-descuento en el PDF (sólo reflejarlo en el total) — descartada, el PDF debe mostrar de dónde sale
-cada número para que sea un comprobante legible.
+— descartada, puede dejar ese renglón con un `discount` mayor a su propio bruto (ver abajo); no
+desglosar descuento en el PDF (sólo reflejarlo en el total) — descartada, el PDF debe mostrar de
+dónde sale cada número para que sea un comprobante legible.
 
 **Implicancias**: la suma de `discount` de todos los renglones siempre coincide exactamente (al
 centavo) con `venta.descuento` — verificado con tests que ejercitan el redondeo con montos no
-exactos.
+exactos (`facturacion/tests/test_totales_coinciden_con_arca.py`).
+
+**Corrección 2026-12 (bug encontrado, sin llegar a producción)**: la versión original le daba
+al ÚLTIMO renglón lo que quedara de `descuento_restante` sin tope contra su propio bruto -con
+varios artículos y un descuento cercano al 100% del total, el redondeo de los renglones
+anteriores podía dejarle al último más resto del que su bruto alcanzaba a cubrir (`discount >
+quantity * unit_price` en esa fila). Revisando el modelo de `django-afip` se confirmó que esto
+NO rompe con una excepción (no hay `CheckConstraint` real, sólo el `MinValueValidator(0)` ya
+mencionado, que ni corre en un `.objects.create()` directo) — el efecto real era un renglón con
+subtotal sin sentido en el PDF (nunca afecta lo que ARCA recibe, que es sólo el total del
+`Receipt`, independiente de los renglones). Arreglado empujando el excedente hacia atrás, a
+renglones anteriores con margen, en vez de dejarlo sin tope en el último.
+
+**Limitación aparte, no resuelta (inherente a `django-afip`, preexistente)**: `ReceiptEntry.quantity`
+sólo admite 2 decimales, mientras que acá se pesa a los gramos (`VentaArticulo.cantidad_peso`,
+3 decimales) — un peso como "1.234 kg" se trunca a "1.23" al guardar el renglón del PDF. No
+afecta el total que ve ARCA (siempre exacto, viene de `venta.monto - venta.descuento`, no se
+recalcula de los renglones), pero sí puede hacer que la suma mostrada de los renglones del PDF
+difiera en algunos centavos del total impreso en ese mismo comprobante. Sin resolver: cambiarlo
+implicaría perder la información de precio-por-kg en el renglón (mostrar `quantity=1` con
+`unit_price` igual al monto ya calculado) o tocar el schema de `django-afip`, ninguna alternativa
+claramente mejor que convivir con el redondeo a los 10 gramos.
 
 ---
 

@@ -157,24 +157,42 @@ def _crear_entradas_receipt(receipt, venta):
     `discount <= quantity * unit_price` en cada fila (no se puede faltar a esto armando un
     renglón ficticio), y además el bruto de un sólo artículo puede no alcanzar para "absorber"
     todo el descuento. El redondeo de cada parte se ajusta en el último renglón para que la
-    suma de los `discount` dé exactamente `venta.descuento`, ni un centavo de más o de menos.
+    suma de los `discount` dé exactamente `venta.descuento`, ni un centavo de más o de menos —
+    pero el último renglón también puede tener un bruto chico: si el redondeo de los renglones
+    anteriores le dejó más resto del que su propio bruto puede absorber (pasa con varios
+    artículos y un descuento cercano al 100% del total), ese excedente se empuja hacia atrás, a
+    renglones anteriores que todavía tengan margen, en vez de violar el constraint.
     """
     articulos = list(venta.ventaarticulo_set.all())
-    descuento_restante = venta.descuento or Decimal('0')
     total_bruto = sum((a.cantidad_peso * a.precio_promocion for a in articulos), Decimal('0'))
+    descuento_total = venta.descuento or Decimal('0')
 
-    for indice, articulo in enumerate(articulos):
-        bruto = articulo.cantidad_peso * articulo.precio_promocion
-        es_ultimo = indice == len(articulos) - 1
-        if descuento_restante and total_bruto:
+    brutos = [articulo.cantidad_peso * articulo.precio_promocion for articulo in articulos]
+    descuentos = [Decimal('0')] * len(articulos)
+
+    if descuento_total and total_bruto:
+        descuento_restante = descuento_total
+        for indice, bruto in enumerate(brutos):
+            es_ultimo = indice == len(articulos) - 1
             if es_ultimo:
-                descuento_linea = descuento_restante
+                descuento_linea = min(descuento_restante, bruto)
             else:
-                descuento_linea = (venta.descuento * bruto / total_bruto).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+                descuento_linea = (descuento_total * bruto / total_bruto).quantize(CENTAVO, rounding=ROUND_HALF_UP)
                 descuento_linea = min(descuento_linea, bruto, descuento_restante)
+            descuentos[indice] = descuento_linea
             descuento_restante -= descuento_linea
-        else:
-            descuento_linea = Decimal('0')
+
+        for indice in range(len(articulos) - 2, -1, -1):
+            if descuento_restante <= 0:
+                break
+            margen = brutos[indice] - descuentos[indice]
+            if margen <= 0:
+                continue
+            extra = min(margen, descuento_restante)
+            descuentos[indice] += extra
+            descuento_restante -= extra
+
+    for articulo, bruto, descuento_linea in zip(articulos, brutos, descuentos):
         ReceiptEntry.objects.create(
             receipt=receipt,
             description=articulo.nombre_articulo[:128],
