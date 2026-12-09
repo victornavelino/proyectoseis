@@ -8,6 +8,7 @@ import {
   Divider,
   Group,
   Kbd,
+  Modal,
   NumberInput,
   Paper,
   Select,
@@ -47,6 +48,14 @@ export default function VentaNuevaPage() {
   const [errorPreview, setErrorPreview] = useState<string | null>(null)
   const [confirmando, setConfirmando] = useState(false)
   const [ticketPreview, setTicketPreview] = useState<{ numeroTicket: number; url: string } | null>(null)
+  // Aviso de posible venta duplicada: si el carrito (mismo cliente, artículos y cantidades)
+  // coincide con la última venta confirmada hace poco, se pide una confirmación extra en vez de
+  // registrarla directo -pasó en producción que un cajero recargó a mano la misma venta un par
+  // de minutos después (ej. cerró la vista previa del ticket sin imprimir y no se dio cuenta de
+  // que ya había quedado registrada), generando dos tickets idénticos.
+  const VENTANA_DUPLICADO_MS = 3 * 60 * 1000
+  const ultimaVentaConfirmadaRef = useRef<{ firma: string; timestamp: number; numeroTicket: number } | null>(null)
+  const [duplicadoPendiente, setDuplicadoPendiente] = useState<{ numeroTicketAnterior: number } | null>(null)
   const [claveAEnfocar, setClaveAEnfocar] = useState<string | null>(null)
   // Clave del ítem que se está pesando en este momento — mientras no sea null, se vuelve a leer
   // la balanza en loop y se pisa su cantidadPeso con cada lectura, para que el campo seguir el
@@ -218,10 +227,23 @@ export default function VentaNuevaPage() {
     setErrorPreview(null)
   }
 
-  const confirmarVenta = async () => {
-    if (!cliente || !empleadoId) return
+  const firmarCarrito = (clienteId: number, empleadoIdNum: number, items: ItemCarrito[]) => {
+    const partes = items.map((i) => `${i.articuloId}:${Number(i.cantidadPeso)}`).sort()
+    return `${clienteId}|${empleadoIdNum}|${partes.join(',')}`
+  }
+
+  const confirmarVenta = async (forzarAunqueSeaDuplicado = false) => {
+    if (!cliente || !empleadoId || confirmando) return
     const items = carrito.filter((i) => Number(i.cantidadPeso) > 0)
     if (items.length === 0) return
+
+    const firma = firmarCarrito(cliente.id, Number(empleadoId), items)
+    const ultima = ultimaVentaConfirmadaRef.current
+    if (!forzarAunqueSeaDuplicado && ultima && ultima.firma === firma && Date.now() - ultima.timestamp < VENTANA_DUPLICADO_MS) {
+      setDuplicadoPendiente({ numeroTicketAnterior: ultima.numeroTicket })
+      return
+    }
+
     setConfirmando(true)
     try {
       const venta = await crearVenta({
@@ -229,6 +251,7 @@ export default function VentaNuevaPage() {
         cliente: cliente.id,
         articulos: items.map((i) => ({ articulo: i.articuloId, cantidad_peso: i.cantidadPeso })),
       })
+      ultimaVentaConfirmadaRef.current = { firma, timestamp: Date.now(), numeroTicket: venta.numero_ticket }
       notifications.show({ message: `Venta #${venta.numero_ticket} registrada.`, color: 'green' })
       // La venta ya quedó registrada en este punto — si falla sólo el PDF, no bloqueamos el
       // flujo por eso.
@@ -470,6 +493,28 @@ export default function VentaNuevaPage() {
         url={ticketPreview?.url ?? null}
         onClose={cerrarPreviewYContinuar}
       />
+
+      <Modal opened={!!duplicadoPendiente} onClose={() => setDuplicadoPendiente(null)} title="Posible venta duplicada" centered>
+        <Text size="sm">
+          Ya se registró una venta idéntica (mismo cliente, artículos y cantidades) hace menos de 3
+          minutos — Ticket #{duplicadoPendiente?.numeroTicketAnterior}. ¿Confirmás que es una venta
+          distinta?
+        </Text>
+        <Group justify="flex-end" mt="lg">
+          <Button variant="default" onClick={() => setDuplicadoPendiente(null)}>
+            Cancelar
+          </Button>
+          <Button
+            color="red"
+            onClick={() => {
+              setDuplicadoPendiente(null)
+              void confirmarVenta(true)
+            }}
+          >
+            Confirmar de todos modos
+          </Button>
+        </Group>
+      </Modal>
     </Container>
   )
 }
