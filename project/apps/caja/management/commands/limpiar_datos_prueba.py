@@ -5,6 +5,7 @@ from django.db.models import ProtectedError
 from caja.models import Caja, CobroVenta, CuponPagoTarjeta, MovimientoCaja, PagoQr, PagoTransferencia
 from cliente.models import Cliente
 from cuentacorriente.models import CuentaCorriente, MovimientoCuentaCorriente
+from facturacion.models import ComprobanteVenta
 from venta.models import Venta, VentaArticulo
 
 
@@ -23,7 +24,10 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument(
             '--ventas', action='store_true',
-            help='Ventas, sus artículos y sus cobros (efectivo/tarjeta/transferencia/cta. corriente).',
+            help=(
+                'Ventas, sus artículos, sus cobros (efectivo/tarjeta/transferencia/cta. '
+                'corriente) y sus comprobantes de facturación ARCA, si los tienen.'
+            ),
         )
         parser.add_argument(
             '--cuentas-corrientes', action='store_true', dest='cuentas_corrientes',
@@ -124,6 +128,14 @@ class Command(BaseCommand):
         total += self._contar_y_borrar(
             MovimientoCuentaCorriente.objects.filter(venta__in=ventas),
             'Movimientos de cta. corriente ligados a una venta', confirmar,
+        )
+        # ComprobanteVenta.venta es PROTECT (facturacion/models.py) -si una venta ya se facturó
+        # ante ARCA, hay que borrar primero su comprobante para poder borrar la venta. No borra
+        # el Receipt/ReceiptEntry/ReceiptValidation de django-afip -quedan huérfanos pero
+        # inofensivos (nada los referencia ya, y el número de comprobante que ARCA ya autorizó
+        # sigue existiendo del lado de ARCA sin importar lo que se borre acá).
+        total += self._contar_y_borrar(
+            ComprobanteVenta.objects.filter(venta__in=ventas), 'Comprobantes de facturación (ARCA)', confirmar,
         )
         total += self._contar_y_borrar(CobroVenta.objects.filter(venta__in=ventas), 'Cobros de venta', confirmar)
         total += self._contar_y_borrar(VentaArticulo.objects.filter(venta__in=ventas), 'Artículos de venta', confirmar)

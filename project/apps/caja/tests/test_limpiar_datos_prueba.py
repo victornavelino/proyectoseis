@@ -21,6 +21,7 @@ from cliente.models import Cliente
 from cuentacorriente.constants import DEBITO
 from cuentacorriente.models import CuentaCorriente, MovimientoCuentaCorriente
 from empleado.models import Empleado, Sucursal
+from facturacion.models import ComprobanteVenta
 from persona.models import Persona
 from venta.models import Venta, VentaArticulo
 
@@ -77,6 +78,10 @@ def escenario_completo(db):
         tipo_gasto=tipo_gasto, concepto='Alquiler',
     )
 
+    # Comprobante de facturación ARCA sin emitir todavía (ComprobanteVenta.venta es PROTECT) -no
+    # hace falta un Receipt real para probar que --ventas lo borra antes que la venta.
+    ComprobanteVenta.objects.create(venta=venta)
+
     return {
         'sucursal': sucursal, 'usuario': usuario, 'cliente': cliente, 'venta': venta, 'caja': caja,
         'tarjeta': tarjeta, 'plan': plan,
@@ -97,6 +102,7 @@ def _conteos():
         'cajas': Caja.objects.count(),
         'clientes': Cliente.objects.count(),
         'gastos': Gasto.objects.count(),
+        'comprobantes': ComprobanteVenta.objects.count(),
     }
 
 
@@ -118,6 +124,7 @@ def test_ventas_borra_venta_y_todo_lo_que_cuelga_de_ella(escenario_completo):
     assert conteos['transferencias'] == 0
     assert conteos['pagos_qr'] == 0
     assert conteos['mov_cc'] == 0  # el movimiento estaba ligado a la venta
+    assert conteos['comprobantes'] == 0
     # lo que NO pidió --ventas sigue intacto:
     assert conteos['cuentas_cc'] == 1
     assert conteos['cajas'] == 1
