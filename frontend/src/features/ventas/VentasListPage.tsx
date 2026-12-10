@@ -196,9 +196,28 @@ export default function VentasListPage() {
       </Paper>
 
       <Paper withBorder p="md">
-        <Text size="sm" c="dimmed" mb="sm">
-          {total} registro{total === 1 ? '' : 's'}
-        </Text>
+        <Group justify="space-between" mb="sm" wrap="wrap">
+          <Text size="sm" c="dimmed">
+            {total} registro{total === 1 ? '' : 's'}
+          </Text>
+          {/* Referencia de colores del botón de facturar (ver infoBotonFacturar) -el mismo
+             ícono cambia de color/acción según el estado del comprobante, sin texto al lado en
+             la fila (para no ensanchar la tabla), así que esto aclara qué significa cada color. */}
+          <Group gap="md" wrap="wrap">
+            <Group gap={6}>
+              <IconReceipt size={16} color="var(--mantine-color-blue-6)" />
+              <Text size="xs" c="dimmed">Facturar</Text>
+            </Group>
+            <Group gap={6}>
+              <IconReceipt size={16} color="var(--mantine-color-red-6)" />
+              <Text size="xs" c="dimmed">Reintentar (error de ARCA)</Text>
+            </Group>
+            <Group gap={6}>
+              <IconReceipt size={16} color="var(--mantine-color-green-6)" />
+              <Text size="xs" c="dimmed">Ver factura emitida</Text>
+            </Group>
+          </Group>
+        </Group>
 
         <div ref={contenedorRef} tabIndex={0} onKeyDown={onKeyDownTabla} style={{ outline: 'none' }}>
           <Table striped highlightOnHover verticalSpacing="sm">
