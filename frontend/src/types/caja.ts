@@ -1,3 +1,5 @@
+import type { MedioPagoCC } from './cuentacorriente'
+
 export interface Caja {
   id: number
   sucursal: number
@@ -133,8 +135,19 @@ export interface Gasto extends MovimientoCajaBase {
   concepto: string
   tipo_gasto: number | null
   tipo_gasto_descripcion: string | null
+  medio_pago: MedioPagoCC
+  // Datos del comprobante del proveedor, opcionales -ver caja.models.Gasto.
+  alicuota_iva: string | null
+  monto_iva: string | null
+  numero_factura: string | null
 }
-export type GastoInput = Pick<Gasto, 'concepto' | 'importe' | 'tipo_gasto'>
+// `medio_pago` es obligatorio en el modelo (ver caja.models.Gasto), pero acá se permite `null`
+// -mismo criterio que `tipo_gasto`- para el estado "todavía no elegido" del formulario antes de
+// enviarlo; la validación (ver GastosPage) exige que tenga un valor antes de poder guardar.
+export type GastoInput = Omit<
+  Pick<Gasto, 'concepto' | 'importe' | 'tipo_gasto' | 'medio_pago' | 'alicuota_iva' | 'monto_iva' | 'numero_factura'>,
+  'medio_pago'
+> & { medio_pago: MedioPagoCC | null }
 
 export interface ConceptoImporte {
   concepto: string

@@ -426,7 +426,7 @@ class TipoGastoAdmin(admin.ModelAdmin):
 
 @admin.register(Gasto)
 class GastoAdmin(admin.ModelAdmin):
-    list_display = ('tipo_gasto', 'concepto', 'importe', 'fecha', 'usuario', 'cerrado')
+    list_display = ('tipo_gasto', 'concepto', 'importe', 'medio_pago', 'fecha', 'usuario', 'cerrado')
     search_fields = ('concepto',)
     list_per_page = 30
 

@@ -18,7 +18,9 @@ ENDPOINTS = {
     'adelanto': ('/api/v1/adelanto/', lambda ctx: {'descripcion': 'Adelanto', 'importe': '500.00', 'empleado': ctx['empleado'].id}),
     'ingreso': ('/api/v1/ingreso/', lambda ctx: {'concepto': 'Alquiler cobrado', 'importe': '2000.00', 'tipo_ingreso': ctx['tipo_ingreso'].id}),
     'retiroefectivo': ('/api/v1/retiroefectivo/', lambda ctx: {'concepto': 'Retiro socio', 'importe': '300.00'}),
-    'gasto': ('/api/v1/gasto/', lambda ctx: {'concepto': 'Papelería', 'importe': '150.00', 'tipo_gasto': ctx['tipo_gasto'].id}),
+    'gasto': ('/api/v1/gasto/', lambda ctx: {
+        'concepto': 'Papelería', 'importe': '150.00', 'tipo_gasto': ctx['tipo_gasto'].id, 'medio_pago': 'efectivo',
+    }),
 }
 MODELOS = {
     'sueldo': Sueldo, 'adelanto': Adelanto, 'ingreso': Ingreso, 'retiroefectivo': RetiroEfectivo, 'gasto': Gasto,
@@ -195,3 +197,47 @@ def test_scoping_por_sucursal(recurso, client, usuario, sucursal, otra_sucursal,
 
     assert ajeno_id not in [item['id'] for item in listado.data['results']]
     assert detalle.status_code == 404
+
+
+@pytest.mark.django_db
+def test_gasto_requiere_medio_pago(client, usuario, sucursal, contexto):
+    Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+
+    response = client.post('/api/v1/gasto/', {
+        'concepto': 'Papelería', 'importe': '150.00', 'tipo_gasto': contexto['tipo_gasto'].id,
+    })
+
+    assert response.status_code == 400
+    assert 'medio_pago' in response.data
+
+
+@pytest.mark.django_db
+def test_gasto_acepta_datos_de_factura_opcionales(client, usuario, sucursal, contexto):
+    Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+
+    response = client.post('/api/v1/gasto/', {
+        'concepto': 'Insumos de limpieza', 'importe': '150.00', 'tipo_gasto': contexto['tipo_gasto'].id,
+        'medio_pago': 'transferencia', 'alicuota_iva': '21.00', 'monto_iva': '31.50', 'numero_factura': '0001-00012345',
+    })
+
+    assert response.status_code == 201, response.data
+    gasto = Gasto.objects.get(pk=response.data['id'])
+    assert gasto.medio_pago == 'transferencia'
+    assert gasto.alicuota_iva == Decimal('21.00')
+    assert gasto.monto_iva == Decimal('31.50')
+    assert gasto.numero_factura == '0001-00012345'
+
+
+@pytest.mark.django_db
+def test_gasto_sin_datos_de_factura_queda_en_null(client, usuario, sucursal, contexto):
+    Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+
+    response = client.post('/api/v1/gasto/', {
+        'concepto': 'Papelería', 'importe': '150.00', 'tipo_gasto': contexto['tipo_gasto'].id, 'medio_pago': 'efectivo',
+    })
+
+    assert response.status_code == 201, response.data
+    gasto = Gasto.objects.get(pk=response.data['id'])
+    assert gasto.alicuota_iva is None
+    assert gasto.monto_iva is None
+    assert gasto.numero_factura is None

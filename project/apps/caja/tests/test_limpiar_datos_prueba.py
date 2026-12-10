@@ -74,7 +74,7 @@ def escenario_completo(db):
     tipo_gasto = TipoGasto.objects.create(descripcion='Alquiler')
     Gasto.objects.create(
         usuario=usuario, caja=caja, sucursal=sucursal, tipo='egreso', importe=Decimal('500'),
-        tipo_gasto=tipo_gasto, concepto='Alquiler',
+        tipo_gasto=tipo_gasto, concepto='Alquiler', medio_pago='efectivo',
     )
 
     return {
