@@ -8,9 +8,23 @@ import { mensajeDeError } from '../../api/client'
 import { useAuth } from '../../auth/AuthContext'
 import ListaCrud from '../../components/ListaCrud'
 import type { Gasto, GastoInput, TipoGasto } from '../../types/caja'
+import type { MedioPagoCC } from '../../types/cuentacorriente'
 import { formatearMonto } from '../ventas/dinero'
+import { MEDIOS_PAGO_INFO } from '../ventas/mediosPago'
 
-const VACIO: GastoInput = { concepto: '', importe: '', tipo_gasto: null }
+// Mismas 4 opciones/etiquetas que CuentaCorrienteDetalleModal (no aplica "cuenta corriente": un
+// gasto no se paga contra la cuenta corriente de un cliente).
+const OPCIONES_MEDIO_PAGO: { value: MedioPagoCC; label: string }[] = [
+  { value: 'efectivo', label: MEDIOS_PAGO_INFO.efectivo.etiqueta },
+  { value: 'transferencia', label: MEDIOS_PAGO_INFO.transferencia.etiqueta },
+  { value: 'qr', label: MEDIOS_PAGO_INFO.qr.etiqueta },
+  { value: 'tarjeta', label: MEDIOS_PAGO_INFO.tarjeta.etiqueta },
+]
+
+const VACIO: GastoInput = {
+  concepto: '', importe: '', tipo_gasto: null, medio_pago: null,
+  alicuota_iva: null, monto_iva: null, numero_factura: null,
+}
 
 function GastoFormModal({
   opened,
@@ -31,12 +45,21 @@ function GastoFormModal({
       concepto: (v) => (v.trim() ? null : 'Ingresá un concepto'),
       tipo_gasto: (v) => (v ? null : 'Elegí un tipo de gasto'),
       importe: (v) => (Number(v) > 0 ? null : 'El importe tiene que ser mayor que cero'),
+      medio_pago: (v) => (v ? null : 'Elegí un medio de pago'),
     },
   })
 
   useEffect(() => {
     if (opened) {
-      form.setValues(gasto ? { concepto: gasto.concepto, importe: gasto.importe, tipo_gasto: gasto.tipo_gasto } : VACIO)
+      form.setValues(
+        gasto
+          ? {
+              concepto: gasto.concepto, importe: gasto.importe, tipo_gasto: gasto.tipo_gasto,
+              medio_pago: gasto.medio_pago, alicuota_iva: gasto.alicuota_iva, monto_iva: gasto.monto_iva,
+              numero_factura: gasto.numero_factura,
+            }
+          : VACIO,
+      )
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened, gasto])
@@ -67,6 +90,15 @@ function GastoFormModal({
           onChange={(v) => form.setFieldValue('tipo_gasto', v ? Number(v) : null)}
           error={form.errors.tipo_gasto}
         />
+        <Select
+          label="Medio de pago"
+          withAsterisk
+          mt="sm"
+          data={OPCIONES_MEDIO_PAGO}
+          value={form.values.medio_pago}
+          onChange={(v) => form.setFieldValue('medio_pago', v as MedioPagoCC | null)}
+          error={form.errors.medio_pago}
+        />
         <NumberInput
           label="Importe"
           withAsterisk
@@ -77,6 +109,35 @@ function GastoFormModal({
           onChange={(v) => form.setFieldValue('importe', String(v))}
           error={form.errors.importe}
         />
+        <TextInput
+          label="Número de factura"
+          description="Opcional"
+          mt="sm"
+          placeholder="Ej: 0001-00012345"
+          value={form.values.numero_factura ?? ''}
+          onChange={(e) => form.setFieldValue('numero_factura', e.currentTarget.value || null)}
+        />
+        <Group grow mt="sm">
+          <NumberInput
+            label="Alícuota de IVA"
+            description="Opcional, en %"
+            min={0}
+            max={100}
+            decimalScale={2}
+            suffix="%"
+            value={form.values.alicuota_iva ?? ''}
+            onChange={(v) => form.setFieldValue('alicuota_iva', v === '' ? null : String(v))}
+          />
+          <NumberInput
+            label="Monto de IVA"
+            description="Opcional"
+            min={0}
+            decimalScale={2}
+            prefix="$ "
+            value={form.values.monto_iva ?? ''}
+            onChange={(v) => form.setFieldValue('monto_iva', v === '' ? null : String(v))}
+          />
+        </Group>
         <Group justify="flex-end" mt="lg">
           <Button variant="default" type="button" onClick={onClose}>
             Cancelar

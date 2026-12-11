@@ -137,10 +137,21 @@ class GastoSerializer(serializers.ModelSerializer):
     usuario_username = serializers.CharField(source='usuario.username', read_only=True)
     tipo_gasto_descripcion = serializers.CharField(source='tipo_gasto.descripcion', read_only=True)
     importe = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
+    # alicuota_iva/monto_iva/numero_factura son opcionales (ver Gasto en models.py: null=True,
+    # blank=True) -no todo gasto tiene un comprobante del proveedor con IVA discriminado.
+    alicuota_iva = serializers.DecimalField(
+        max_digits=6, decimal_places=2, min_value=Decimal('0'), required=False, allow_null=True,
+    )
+    monto_iva = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal('0'), required=False, allow_null=True,
+    )
 
     class Meta:
         model = Gasto
-        fields = CAMPOS_MOVIMIENTO_CAJA_SOLO_LECTURA + ('concepto', 'importe', 'tipo_gasto', 'tipo_gasto_descripcion')
+        fields = CAMPOS_MOVIMIENTO_CAJA_SOLO_LECTURA + (
+            'concepto', 'importe', 'tipo_gasto', 'tipo_gasto_descripcion', 'medio_pago',
+            'alicuota_iva', 'monto_iva', 'numero_factura',
+        )
         read_only_fields = CAMPOS_MOVIMIENTO_CAJA_SOLO_LECTURA
 
 

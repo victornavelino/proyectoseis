@@ -4,7 +4,7 @@ from django.core.validators import MaxValueValidator
 from django.db import models
 
 # Create your models here.
-from caja.constants import TIPOS_MOVIMIENTO_CAJA
+from caja.constants import MEDIOS_PAGO_GASTO, TIPOS_MOVIMIENTO_CAJA
 from cliente.models import Cliente
 from empleado.models import Sucursal, Empleado
 from usuario.models import Usuario
@@ -214,6 +214,14 @@ class Gasto(MovimientoCaja):
 
     tipo_gasto = models.ForeignKey(TipoGasto, on_delete=models.PROTECT, null=True, verbose_name='Tipo de Gasto')
     concepto = models.CharField(max_length=30, verbose_name='Concepto')
+    medio_pago = models.CharField(max_length=20, choices=MEDIOS_PAGO_GASTO, verbose_name='Medio de pago')
+    # Datos del comprobante del proveedor, opcionales -no todo gasto tiene una factura con IVA
+    # discriminado (ej. un gasto informal, o un ticket sin desglose).
+    alicuota_iva = models.DecimalField(
+        max_digits=6, decimal_places=2, null=True, blank=True, verbose_name='Alícuota de IVA',
+    )
+    monto_iva = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, verbose_name='Monto de IVA')
+    numero_factura = models.CharField(max_length=20, null=True, blank=True, verbose_name='Número de factura')
 
     def __str__(self):
         return f'{self.tipo_gasto}'
