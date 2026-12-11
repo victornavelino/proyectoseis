@@ -260,6 +260,7 @@
       <li><a href="#nueva-venta">Registrar una venta</a></li>
       <li><a href="#listado-ventas">Ver y buscar ventas</a></li>
       <li><a href="#cobrar-venta">Cobrar una venta</a></li>
+      <li><a href="#facturacion">Facturación (ARCA)</a></li>
       <li><a href="#cuentas-corrientes">Cuentas corrientes</a></li>
       <li><a href="#articulos">Artículos</a></li>
       <li><a href="#promociones">Promociones</a></li>
@@ -366,9 +367,55 @@
     </div>
   </section>
 
+  <!-- FACTURACION -->
+  <section id="facturacion">
+    <h2>5. Facturación (ARCA)</h2>
+    <p class="lead">Emite la Factura C electrónica ante ARCA para una venta ya cobrada, cuando el cliente la pide.</p>
+
+    <h3>Facturar una venta</h3>
+    <ol>
+      <li>Desde el listado de <span class="path">Ventas</span>, buscá la venta ya cobrada y tocá el ícono de factura, en la columna de acciones.</li>
+      <li>El ícono cambia de color según el estado (hay una referencia arriba de la tabla, en el listado de Ventas):
+        <ul>
+          <li><strong>Azul</strong>: todavía no se facturó — tocalo para emitirla.</li>
+          <li><strong>Rojo</strong>: el intento anterior quedó en error (ARCA lo rechazó, o no se pudo conectar) — tocalo para reintentar.</li>
+          <li><strong>Verde</strong>: ya está emitida, con CAE válido — tocalo para abrir el PDF.</li>
+        </ul>
+      </li>
+      <li>Si queda emitida, se abre sola la Factura C en PDF, lista para imprimir o guardar.</li>
+    </ol>
+
+    <div class="callout">
+      <span class="c-label">Importante</span>
+      <p>Sólo se puede facturar una venta ya <strong>cobrada</strong>. Una vez que la Factura C tiene CAE, no se puede editar ni borrar — si algo estuvo mal, se anula (ver abajo), nunca se vuelve a emitir sobre la misma venta.</p>
+    </div>
+
+    <h3>Ver todos los comprobantes</h3>
+    <p>En el menú, <span class="path">Facturación → Comprobantes</span> lista todas las facturas emitidas (y las que quedaron en error), con filtro por estado. Desde ahí también se puede reintentar una que quedó en error, o volver a abrir el PDF.</p>
+
+    <h3>Anular una factura (Nota de Crédito)</h3>
+    <p>Si una factura ya emitida está mal (el cliente se arrepintió, hubo un error de carga, etc.), se anula emitiendo una <strong>Nota de Crédito C</strong> por el mismo importe ante ARCA — la Factura C original no se borra ni se modifica, sigue válida con su CAE, pero queda compensada.</p>
+    <ol>
+      <li>Andá a <span class="path">Facturación → Comprobantes</span>.</li>
+      <li>En la fila de la factura, tocá el ícono rojo de <span class="field">Anular</span>.</li>
+      <li>Confirmá en el cartel que aparece — esta acción no se puede deshacer.</li>
+      <li>Se emite la Nota de Crédito; podés abrir su PDF desde la misma fila.</li>
+    </ol>
+
+    <div class="callout tip">
+      <span class="c-label">Tip</span>
+      <p>Anular la factura no anula la venta en el sistema — son dos cosas separadas. Si también hay que revertir el cobro o la venta, consultá con un administrador.</p>
+    </div>
+
+    <div class="callout">
+      <span class="c-label">Permisos</span>
+      <p>Facturar y anular son acciones restringidas (hace falta el permiso de facturar o, para anular, uno más alto), y para ver la sección <span class="path">Facturación</span> del menú hace falta el permiso de esa sección. Si no te aparece el botón o la sección, pedíselo a un administrador.</p>
+    </div>
+  </section>
+
   <!-- CUENTAS CORRIENTES -->
   <section id="cuentas-corrientes">
-    <h2>5. Cuentas corrientes</h2>
+    <h2>6. Cuentas corrientes</h2>
     <p class="lead">Menú <span class="path">Clientes › Cuentas corrientes</span>: alta, consulta y baja de la cuenta corriente de cada cliente.</p>
 
     <ol>
@@ -433,7 +480,7 @@
   <!-- CAJA -->
   <!-- ARTICULOS -->
   <section id="articulos">
-    <h2>6. Artículos</h2>
+    <h2>7. Artículos</h2>
     <p class="lead">Menú <span class="path">Artículos</span>: catálogo de productos de la carnicería.</p>
 
     <ol>
@@ -456,7 +503,7 @@
 
   <!-- PROMOCIONES -->
   <section id="promociones">
-    <h2>7. Promociones</h2>
+    <h2>8. Promociones</h2>
     <p class="lead">Menú <span class="path">Promociones → Promociones</span>.</p>
 
     <p>Las promociones se aplican <strong>solas</strong> al armar una venta: el cajero no elige nada, el sistema calcula el precio con la promoción vigente que corresponda.</p>
@@ -495,7 +542,7 @@
   </section>
 
   <section id="abrir-cerrar">
-    <h2>8. Abrir y cerrar la caja</h2>
+    <h2>9. Abrir y cerrar la caja</h2>
     <p class="lead">Menú <span class="path">Caja</span>.</p>
 
     <h3>Abrir</h3>
@@ -539,7 +586,7 @@
 
   <!-- MOVIMIENTOS -->
   <section id="movimientos-caja">
-    <h2>9. Ingresos y egresos de caja</h2>
+    <h2>10. Ingresos y egresos de caja</h2>
     <p class="lead">Todos funcionan igual: una lista con buscador y un botón para cargar uno nuevo.</p>
 
     <div class="table-wrap">
@@ -560,7 +607,7 @@
 
   <!-- USUARIOS -->
   <section id="usuarios">
-    <h2>10. Usuarios</h2>
+    <h2>11. Usuarios</h2>
     <p class="lead">Menú <span class="path">Personal → Usuarios</span>.</p>
     <p>Cuentas para que alguien pueda entrar al sistema (cajeros, vendedores, etc.) de tu propia sucursal.</p>
 
@@ -600,7 +647,7 @@
 
   <!-- ATAJOS -->
   <section id="atajos">
-    <h2>11. Atajos de teclado</h2>
+    <h2>12. Atajos de teclado</h2>
     <p class="lead">Para cargar y cobrar ventas más rápido, sin usar el mouse.</p>
 
     <div class="table-wrap">
@@ -621,7 +668,7 @@
 
   <!-- FAQ -->
   <section id="preguntas">
-    <h2>12. Preguntas frecuentes</h2>
+    <h2>13. Preguntas frecuentes</h2>
 
     <h3>¿Por qué no puedo abrir la caja?</h3>
     <p>Tu usuario no tiene una sucursal asignada. Pedile a un administrador que te la asigne.</p>
@@ -640,6 +687,9 @@
 
     <h3>¿Cómo le doy crédito a un cliente para que compre a cuenta corriente?</h3>
     <p>Un administrador le asigna un <span class="field">Tope</span> a su cuenta corriente (<span class="path">Clientes › Cuentas corrientes</span>, ícono de lápiz) — una cuenta nueva arranca en $0, sin crédito. Ver <a href="#cuentas-corrientes">Cuentas corrientes</a>.</p>
+
+    <h3>Facturé una venta por error, ¿cómo la arreglo?</h3>
+    <p>Una Factura C ya emitida no se puede borrar ni editar. Se anula emitiendo una Nota de Crédito por el mismo importe, desde <span class="path">Facturación › Comprobantes</span>. Ver <a href="#facturacion">Facturación (ARCA)</a>.</p>
   </section>
 
   <a class="back" href="#acceso">↑ Volver al principio</a>
