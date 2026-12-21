@@ -10,7 +10,6 @@ import {
   Menu,
   ScrollArea,
   Text,
-  TextInput,
   UnstyledButton,
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
@@ -33,7 +32,6 @@ import {
   IconPercentage,
   IconReceipt2,
   IconRuler,
-  IconSearch,
   IconShoppingCart,
   IconTags,
   IconTrendingDown,
@@ -289,14 +287,6 @@ export default function AppLayout({ children }: { children: ReactNode }) {
               </Text>
             </div>
           </Group>
-
-          <TextInput
-            placeholder="Buscar…"
-            leftSection={<IconSearch size={16} />}
-            visibleFrom="sm"
-            w={280}
-            styles={{ input: { backgroundColor: 'var(--mantine-color-gray-0)' } }}
-          />
 
           <Group gap="sm" wrap="nowrap">
             <ActionIcon variant="subtle" color="gray" size="lg" aria-label="Notificaciones">
