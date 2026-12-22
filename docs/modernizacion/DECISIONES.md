@@ -607,19 +607,20 @@ a mostrar, en comprobantes A/B/C/E, la leyenda "Régimen de Transparencia Fiscal
 un "Tique" (Cód. 083, de controlador fiscal) — confirma que el recuadro de IVA Contenido es un
 estándar real del rubro, no una particularidad de un solo comercio.
 
-**Alcance que se implementó — sólo Factura B y C, NO Factura A**: según la fuente más precisa
-encontrada (un PDF de un consejo profesional que cita la RG), el régimen alcanza a un Responsable
-Inscripto que facture a un cliente Consumidor Final, Monotributista o Exento — no a otro
-Responsable Inscripto. En este sistema, Factura A **siempre** es a un cliente Responsable
-Inscripto (ver DEC-017) — por diseño, fuera del alcance de la norma tal como se la encontró
-redactada — así que `code_1.html`/`code_3.html` (Factura A y su Nota de Crédito) no llevan el
-recuadro, y `code_6.html`/`code_8.html`/`code_11.html`/`code_13.html` sí. La foto de la Factura A
-de muestra sí mostraba el recuadro igual (a un cliente marcado RI) — puede ser ese comercio
-mostrándolo de más por las dudas, o un matiz del alcance real que no se pudo confirmar contra el
-texto oficial de la RG (los dominios de ARCA/boletín oficial y varios blogs contables no eran
-alcanzables desde esta sesión, sólo vía el resumen que arma la propia búsqueda web). **Si en algún
-momento se puede confirmar el texto oficial y el alcance real incluye Factura A entre
-Responsables Inscriptos, hay que agregar el include también ahí.**
+**Alcance que se implementó — los 3 tipos, A incluida "por las dudas"**: según la fuente más
+precisa encontrada (un PDF de un consejo profesional que cita la RG), el régimen alcanza a un
+Responsable Inscripto que facture a un cliente Consumidor Final, Monotributista o Exento — no a
+otro Responsable Inscripto. En este sistema, Factura A **siempre** es a un cliente Responsable
+Inscripto (ver DEC-017), así que una lectura estricta de esa fuente la dejaría afuera. La primera
+versión de esta decisión la excluyó por ese motivo — pero la foto de una Factura A real de otro
+comercio (a un cliente marcado RI) mostraba el recuadro igual, y el usuario pidió explícitamente
+agregarlo también acá "por las dudas" ante esa falta de certeza sobre el alcance exacto (no se
+pudo confirmar contra el texto oficial de la RG: los dominios de ARCA/boletín oficial y varios
+blogs contables no eran alcanzables desde esta sesión, sólo vía el resumen que arma la propia
+búsqueda web). Por eso `code_1.html`/`code_3.html` (Factura A y su Nota de Crédito) también
+incluyen `_transparencia_fiscal.html`, igual que `code_6.html`/`code_8.html`/`code_11.html`/
+`code_13.html` — mostrar la leyenda de más (si en el fondo no correspondía para A) no tiene
+sanción; omitirla cuando sí correspondía, sí.
 
 **Cómo se calcula "IVA Contenido"**: `total_amount - net_untaxed - net_taxed - exempt_amount`
 (`facturacion.templatetags.facturaciontags.iva_contenido`) — el mismo despeje de la ecuación de

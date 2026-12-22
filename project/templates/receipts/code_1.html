@@ -65,6 +65,7 @@
     <div class="divisor"></div>
     {% if forloop.last %}
     {% include "receipts/_desglose_iva.html" %}
+    {% include "receipts/_transparencia_fiscal.html" %}
     {% else %}
     <div class="fila"><span class="etiqueta">Subtotal</span><span>{{ page_entries.subtotal|moneda }}</span></div>
     {% endif %}

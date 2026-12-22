@@ -4,11 +4,15 @@ Régimen de Transparencia Fiscal al Consumidor (Ley 27.743, RG 5614/2024 ARCA) -
 desde abril de 2025 para un Responsable Inscripto que facture a un consumidor final,
 monotributista o exento (Factura B, code_6/code_8.html) y, en general, para cualquier
 comprobante de un Monotributista (Factura C, code_11/code_13.html) sea cual sea su cliente.
-NO se incluye en Factura A (code_1/code_3.html): ahí el receptor es otro Responsable
-Inscripto, fuera del alcance de la norma (que apunta a quien no puede tomar crédito fiscal:
-consumidor final, monotributista, exento) -ver DEC-018 en docs/modernizacion/DECISIONES.md
-para el detalle y la fuente de esta lectura del alcance. "Otros Impuestos Nacionales
-Indirectos" siempre es $0 acá -no hay otros tributos nacionales indirectos implementados.
+
+También se incluye en Factura A (code_1/code_3.html) aunque la lectura más precisa del alcance
+de la RG que se pudo confirmar la deja afuera (el receptor de una Factura A en este sistema
+siempre es otro Responsable Inscripto -ver DEC-017-, que no es a quien apunta la norma según esa
+lectura): se agregó igual "por las dudas", a pedido explícito del usuario, después de ver una
+Factura A real de otro comercio que la mostraba igual yendo a un cliente RI -ver DEC-018 en
+docs/modernizacion/DECISIONES.md para el detalle completo y las fuentes. "Otros Impuestos
+Nacionales Indirectos" siempre es $0 acá -no hay otros tributos nacionales indirectos
+implementados.
 {% endcomment %}
 <div class="transparencia-fiscal">
   <p class="transparencia-titulo">Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)</p>

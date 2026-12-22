@@ -41,6 +41,7 @@
 
     <div class="divisor"></div>
     {% include "receipts/_desglose_iva.html" %}
+    {% include "receipts/_transparencia_fiscal.html" %}
 
     <div class="qr"><img src="data:image/png;base64,{{ qrcode }}"></div>
     <div class="fila"><span class="etiqueta">CAE</span><span>{{ pdf.receipt.validation.cae }}</span></div>

@@ -106,7 +106,8 @@ esta rama:
    Neto Gravado + IVA por alícuota. Probado generando los 4 comprobantes de punta a punta (PDF
    real con WeasyPrint, CAE simulado) — ver DEC-017. También se agregó la leyenda "Régimen de
    Transparencia Fiscal al Consumidor (Ley 27.743)" + "IVA Contenido" (obligatoria desde abril de
-   2025, RG 5614/2024 ARCA) a Factura B y C — no a Factura A, ver el alcance exacto en DEC-018.
+   2025, RG 5614/2024 ARCA) a Factura A, B y C (A incluida por las dudas, ver DEC-018 sobre el
+   alcance exacto todavía no confirmado contra el texto oficial de la RG).
 6. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-4, y con confirmación
    explícita del usuario antes de pushear a `feature-dokploy` (dispara redeploy a las 3 instancias
    reales). Ya no hace falta traer nada de `feature-dokploy` antes (eso se hizo el 2026-11-28) —
