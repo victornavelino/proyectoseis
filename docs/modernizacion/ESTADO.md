@@ -66,10 +66,9 @@ esta rama:
      (cliente Responsable Inscripto, exige CUIT válido) o Factura B (cualquier otro caso), con el
      IVA discriminado por alícuota real de cada artículo vendido. `anular_comprobante` emite la
      Nota de Crédito que corresponde al tipo de la factura original (A/B/C), no sólo C. Código
-     implementado y con tests (`test_factura_a_b_responsable_inscripto.py`) — **todavía sin
-     plantilla de ticket PDF propia para A/B** (usa la misma lógica de armado de `ReceiptEntry`
-     que C, pero el ticket impreso para A/B no tiene su propio template con el desglose de IVA
-     todavía, ver "Qué falta").
+     implementado y con tests (`test_factura_a_b_responsable_inscripto.py`), con su propia
+     plantilla de ticket PDF (`code_1.html`/`code_6.html`/`code_3.html`/`code_8.html`, con el
+     desglose de IVA por alícuota) probada generando los 4 comprobantes de punta a punta.
 3. **Botón "Facturar" en el frontend** (`VentasListPage`/`CobroVentaPage`): emite/reintenta y
    abre el PDF, con estados visuales (pendiente/error/emitido). Probado en navegador real con
    Playwright (login real, click en los tres estados, sin errores de consola ni 500) — pero
@@ -101,12 +100,12 @@ esta rama:
    **inmediatamente** — el volumen nuevo queda `root:root` por defecto y el contenedor corre como
    usuario no-root, así que sin este paso cualquier escritura (clave/certificado/CSR/PDF) da
    Server Error 500 (ver DEC-016, pasó en `devcarniceria`).
-5. **Plantillas de ticket PDF propias para Factura A/B y sus Notas de Crédito** (`code_1.html`,
-   `code_6.html`, `code_3.html`, `code_8.html`, espejando las que ya existen para C —
-   `code_11.html`/`code_13.html` — pero mostrando el desglose de IVA por alícuota en vez de un
-   monto único). El código de emisión de A/B ya está (ver DEC-017), pero el ticket impreso
-   todavía no refleja el IVA discriminado.
-6. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-5, y con confirmación
+5. ~~Plantillas de ticket PDF propias para Factura A/B y sus Notas de Crédito~~ — hecho:
+   `code_1.html`/`code_6.html`/`code_3.html`/`code_8.html` (más `_desglose_iva.html`, partial
+   compartido) espejan las de Factura C (`code_11.html`/`code_13.html`) agregando el desglose de
+   Neto Gravado + IVA por alícuota. Probado generando los 4 comprobantes de punta a punta (PDF
+   real con WeasyPrint, CAE simulado) — ver DEC-017.
+6. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-4, y con confirmación
    explícita del usuario antes de pushear a `feature-dokploy` (dispara redeploy a las 3 instancias
    reales). Ya no hace falta traer nada de `feature-dokploy` antes (eso se hizo el 2026-11-28) —
    sólo confirmar que `feature-dokploy` no avanzó de nuevo mientras tanto

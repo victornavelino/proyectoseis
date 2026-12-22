@@ -1,0 +1,12 @@
+{% load moneda %}
+{# Desglose de IVA discriminado -reusado por code_1/code_6/code_3/code_8.html (Factura A/B y sus
+   Notas de Crédito, ver DEC-017). Factura C (code_11/code_13) no discrimina IVA -ahí el TOTAL va
+   suelto, sin este desglose, porque net_taxed ya es igual al total. #}
+<div class="fila"><span class="etiqueta">Neto Gravado</span><span>{{ pdf.receipt.net_taxed|moneda }}</span></div>
+{% for vat in pdf.receipt.vat.all %}
+<div class="fila"><span class="etiqueta">IVA {{ vat.vat_type.description }}</span><span>{{ vat.amount|moneda }}</span></div>
+{% endfor %}
+<div class="total">
+  <span class="etiqueta">TOTAL</span>
+  <span class="importe">{{ pdf.receipt.total_amount|moneda }}</span>
+</div>
