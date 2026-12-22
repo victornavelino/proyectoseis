@@ -1,10 +1,15 @@
 """Emisión de comprobantes fiscales (factura electrónica) para ARCA/AFIP, vía django-afip.
 
-Por ahora sólo cubre el caso de un emisor Monotributo: Factura C, sin discriminar IVA (el
-emisor no es responsable inscripto, así que `net_taxed` es igual al total y no se adjunta
-ningún `Vat`). Las 3 instancias de este sistema (carnicería, verdulería, pollería) son
-comercios chicos inscriptos en Monotributo -Responsable Inscripto (Factura A/B, con IVA
-discriminado) queda pendiente para si hiciera falta más adelante.
+El tipo de comprobante depende de la condición frente al IVA del NEGOCIO emisor
+(`settings.FACTURACION_CONDICION_EMISOR`, configurable por instancia -no las 3 que usan este
+sistema son necesariamente la misma, ver DEC-017):
+
+- **Monotributo** (default): siempre Factura C, sin discriminar IVA -`net_taxed` es igual al
+  total, no se adjunta ningún `Vat`.
+- **Responsable Inscripto**: Factura A (a otro Responsable Inscripto, que tiene que tener CUIT
+  cargado -ver `ClienteSinCuitValidoError`) o Factura B (cualquier otro caso: consumidor final,
+  exento, Estado, etc.), con el IVA discriminado según el `tipo_iva` de la categoría de cada
+  artículo vendido (ver `_crear_vat_receipt`).
 
 La emisión es a demanda, no automática al cobrar la venta: si ARCA está caído no tiene que
 afectar el cobro -se reintenta después llamando de nuevo a `generar_y_emitir_comprobante`
@@ -16,6 +21,7 @@ una transacción -por eso nada de esta función corre dentro de `transaction.ato
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.conf import settings
 from django.db import transaction
 from django_afip.models import (
     ClientVatCondition,
@@ -27,33 +33,62 @@ from django_afip.models import (
     ReceiptEntry,
     ReceiptPDF,
     ReceiptType,
+    Vat,
+    VatType,
 )
 
 from django.utils import timezone
 
 from cliente.models import Cliente
 from facturacion.exceptions import (
-    ComprobanteNoEmitidoError, ComprobanteYaAnuladoError, ComprobanteYaEmitidoError, SinConfiguracionAfipError,
+    ClienteSinCuitValidoError, ComprobanteNoEmitidoError, ComprobanteYaAnuladoError, ComprobanteYaEmitidoError,
+    FacturacionError, SinConfiguracionAfipError,
 )
 from facturacion.models import ComprobanteVenta
 
 CENTAVO = Decimal('0.01')
 
 CODIGO_CONCEPTO_PRODUCTOS = 1
+CODIGO_DOCUMENTO_CUIT = 80
 CODIGO_DOCUMENTO_DNI = 96
 # "Doc. (Otro)" en el nomenclador de ARCA (django_afip.fixtures.documenttype) -es el código
 # estándar para "Consumidor Final sin identificar" (junto con document_number=0), no un hack
 # propio. Ver _resolver_documento_comprador.
 CODIGO_DOCUMENTO_SIN_IDENTIFICAR = 99
 CODIGO_MONEDA_PESOS = 'PES'
+
+CODIGO_FACTURA_A = 1
+CODIGO_NOTA_CREDITO_A = 3
+CODIGO_FACTURA_B = 6
+CODIGO_NOTA_CREDITO_B = 8
 CODIGO_FACTURA_C = 11
 CODIGO_NOTA_CREDITO_C = 13
+NOTA_CREDITO_POR_FACTURA = {
+    CODIGO_FACTURA_A: CODIGO_NOTA_CREDITO_A,
+    CODIGO_FACTURA_B: CODIGO_NOTA_CREDITO_B,
+    CODIGO_FACTURA_C: CODIGO_NOTA_CREDITO_C,
+}
+
+CONDICION_EMISOR_RESPONSABLE_INSCRIPTO = 'responsable_inscripto'
 
 # ARCA rechaza (error 10016) un CbteFch fuera de N-5/N+5 días de la fecha de envío. Como la
 # emisión es a demanda (no automática al cobrar, ver docstring del módulo), puede pasar más de
 # 5 días entre la venta y el momento de facturarla -ahí ya no se puede declarar la fecha real
 # de la venta, se cae al límite más cercano permitido (ver _resolver_fecha_comprobante).
 DIAS_TOLERANCIA_FECHA_COMPROBANTE = 5
+
+# Códigos reales de ARCA para cada alícuota de IVA (catálogo FEParamGetTiposIva, los carga
+# `afipmetadata`) -3=0%, 4=10.5%, 5=21%, 6=27%, 8=5%, 9=2.5%. Carnicería Virgen del Valle sólo
+# usa 10.5/21 hoy (ver `TipoIva` del catálogo de artículos), pero se listan todas las que ARCA
+# reconoce para no tener que tocar esto si el catálogo de productos suma otra alícuota.
+CODIGO_VAT_POR_PORCENTAJE = {
+    Decimal('0.00'): 3,
+    Decimal('10.50'): 4,
+    Decimal('21.00'): 5,
+    Decimal('27.00'): 6,
+    Decimal('5.00'): 8,
+    Decimal('2.50'): 9,
+}
 
 # Mapea Cliente.condicion_iva (el campo que ya se carga al alta del cliente, para otros usos)
 # a los strings de ARCA (django_afip.models.CLIENT_VAT_CONDITIONS) para el PDF -no son
@@ -78,22 +113,55 @@ def _obtener_punto_venta():
     return punto_venta
 
 
-def _resolver_documento_comprador(persona):
+def _tipo_comprobante_para_cliente(cliente):
+    """Devuelve el código de Factura (A/B/C) que corresponde emitirle a `cliente`, según la
+    condición frente al IVA del negocio emisor (ver docstring del módulo):
+
+    - Emisor Monotributo: siempre Factura C, sin importar quién sea el cliente.
+    - Emisor Responsable Inscripto: Factura A si el cliente también es Responsable Inscripto
+      (necesita su CUIT, ver `_resolver_documento_comprador`), Factura B en cualquier otro caso
+      (consumidor final, exento, Estado, monotributo, etc.)."""
+    if settings.FACTURACION_CONDICION_EMISOR != CONDICION_EMISOR_RESPONSABLE_INSCRIPTO:
+        return CODIGO_FACTURA_C
+    if cliente.condicion_iva == Cliente.RESPONSABLE_INSCRIPTO:
+        return CODIGO_FACTURA_A
+    return CODIGO_FACTURA_B
+
+
+def _resolver_documento_comprador(persona, es_factura_a):
     """Determina con qué tipo/número de documento se factura a `persona`.
 
     `Persona.documento_identidad` es un CharField libre (único, pero no necesariamente un DNI
     válido): un cliente de carga rápida para una venta de mostrador puede tener ahí un valor
     no numérico, o un número que no es realmente un DNI (ej. "0", un placeholder de carga
-    rápida). En cualquiera de los dos casos se factura como "Consumidor Final sin
-    identificar" (DocTipo 99, DocNro 0), la combinación que ARCA espera para ese caso, en vez
-    de tirar abajo la emisión -el propio WSFEv1 rechaza (error 10015) un DocTipo distinto de 99
-    con DocNro que no sea mayor a 0, así que no alcanza con que `int(...)` no explote.
+    rápida). En Factura B/C eso se resuelve facturando como "Consumidor Final sin identificar"
+    (DocTipo 99, DocNro 0), la combinación que ARCA espera para ese caso, en vez de tirar abajo
+    la emisión -el propio WSFEv1 rechaza (error 10015) un DocTipo distinto de 99 con DocNro que
+    no sea mayor a 0, así que no alcanza con que `int(...)` no explote.
+
+    Una Factura A es distinta: SIEMPRE exige el CUIT real del receptor (DocTipo 80) -ARCA la
+    rechaza sin esto, no existe un "sin identificar" para A. Si el cliente es Responsable
+    Inscripto (la única condición que dispara Factura A, ver `_tipo_comprobante_para_cliente`)
+    pero su documento cargado no es un CUIT válido de 11 dígitos, se levanta
+    `ClienteSinCuitValidoError` en vez de facturar mal.
     """
     try:
         numero = int(persona.documento_identidad)
     except (TypeError, ValueError):
-        return CODIGO_DOCUMENTO_SIN_IDENTIFICAR, 0
-    if numero <= 0:
+        numero = None
+    if numero is not None and numero <= 0:
+        numero = None
+
+    if es_factura_a:
+        if numero is None or len(str(numero)) != 11:
+            raise ClienteSinCuitValidoError(
+                f'{persona.obtener_nombre_completo()} es Responsable Inscripto, pero su '
+                f'documento cargado ("{persona.documento_identidad}") no es un CUIT válido de '
+                '11 dígitos -no se puede emitir una Factura A sin eso.'
+            )
+        return CODIGO_DOCUMENTO_CUIT, numero
+
+    if numero is None:
         return CODIGO_DOCUMENTO_SIN_IDENTIFICAR, 0
     return CODIGO_DOCUMENTO_DNI, numero
 
@@ -109,6 +177,96 @@ def _resolver_fecha_comprobante(venta):
     return max(fecha_venta, limite_minimo)
 
 
+def _prorratear(brutos, total_a_prorratear):
+    """Reparte `total_a_prorratear` entre los importes de `brutos` (misma posición, mismo
+    largo), a prorrata de lo que pesa cada uno, sin que ninguna parte supere su propio bruto.
+
+    Se usa tanto para repartir el descuento de una venta entre sus artículos (ver
+    `_crear_entradas_receipt`, sólo afecta el PDF) como entre las alícuotas de IVA presentes en
+    la venta (ver `_crear_vat_receipt`, esto sí lo ve ARCA). El redondeo de cada parte se ajusta
+    en la última para que la suma dé exacto `total_a_prorratear`, ni un centavo de más o de
+    menos -pero la última posición también puede tener un bruto chico: si el redondeo de las
+    anteriores le dejó más resto del que su propio bruto puede absorber (pasa con varias
+    posiciones y un total a prorratear cercano al 100% de la suma de brutos), ese excedente se
+    empuja hacia atrás, a posiciones anteriores que todavía tengan margen, en vez de devolver
+    una parte mayor que su propio bruto.
+    """
+    n = len(brutos)
+    partes = [Decimal('0')] * n
+    total_bruto = sum(brutos, Decimal('0'))
+    if not total_a_prorratear or not total_bruto:
+        return partes
+
+    restante = total_a_prorratear
+    for indice, bruto in enumerate(brutos):
+        es_ultimo = indice == n - 1
+        if es_ultimo:
+            parte = min(restante, bruto)
+        else:
+            parte = (total_a_prorratear * bruto / total_bruto).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+            parte = min(parte, bruto, restante)
+        partes[indice] = parte
+        restante -= parte
+
+    for indice in range(n - 2, -1, -1):
+        if restante <= 0:
+            break
+        margen = brutos[indice] - partes[indice]
+        if margen <= 0:
+            continue
+        extra = min(margen, restante)
+        partes[indice] += extra
+        restante -= extra
+
+    return partes
+
+
+def _vat_type_para_porcentaje(porcentaje):
+    codigo = CODIGO_VAT_POR_PORCENTAJE.get(porcentaje)
+    if codigo is None:
+        return None
+    return VatType.objects.filter(code=codigo).first()
+
+
+def _crear_vat_receipt(receipt, venta):
+    """Arma los renglones de IVA que ARCA exige para una Factura A/B (uno por alícuota
+    presente en la venta, agregado a nivel comprobante -no por renglón), a partir del
+    `tipo_iva` de la categoría de cada artículo vendido. El descuento de la venta se reparte
+    antes, a prorrata, entre las alícuotas (`_prorratear`) -así el bruto después de descuento de
+    cada alícuota ya es exacto, y "neto + IVA" de esa alícuota suman ese mismo bruto sin resto:
+    el IVA de cada alícuota se calcula como la diferencia (bruto - neto), nunca por separado, así
+    que no hace falta ningún ajuste de redondeo aparte para que `net_taxed` + la suma de los
+    `Vat.amount` den exacto `venta.monto - venta.descuento` (lo que realmente valida ARCA).
+
+    Devuelve `net_taxed` (la suma de las bases imponibles) para que `_obtener_o_crear_receipt`
+    lo guarde en el Receipt -`net_untaxed`/`exempt_amount` quedan en 0: este comercio no vende
+    nada "no gravado" ni exento.
+    """
+    articulos = list(venta.ventaarticulo_set.all())
+    brutos = [a.cantidad_peso * a.precio_promocion for a in articulos]
+    tasas = [a.articulo.categoria.tipo_iva.porcentaje for a in articulos]
+    descuentos = _prorratear(brutos, venta.descuento or Decimal('0'))
+
+    bruto_por_tasa = {}
+    for bruto, descuento, tasa in zip(brutos, descuentos, tasas):
+        bruto_por_tasa[tasa] = bruto_por_tasa.get(tasa, Decimal('0')) + (bruto - descuento)
+
+    net_taxed = Decimal('0')
+    for tasa, bruto_neto_de_descuento in bruto_por_tasa.items():
+        vat_type = _vat_type_para_porcentaje(tasa)
+        if vat_type is None:
+            raise FacturacionError(
+                f'No hay un tipo de IVA de ARCA cargado para la alícuota {tasa}% -correspondería '
+                f'el código {CODIGO_VAT_POR_PORCENTAJE.get(tasa, "desconocido")}, pero no está en '
+                'la tabla (correr "python manage.py afipmetadata").'
+            )
+        base = (bruto_neto_de_descuento / (1 + tasa / 100)).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+        monto_iva = bruto_neto_de_descuento - base
+        Vat.objects.create(receipt=receipt, vat_type=vat_type, base_amount=base, amount=monto_iva)
+        net_taxed += base
+    return net_taxed
+
+
 def _obtener_o_crear_receipt(comprobante, venta):
     """Devuelve el Receipt a validar para este comprobante: el que ya tenía (reintento de un
     ERROR anterior) o uno nuevo armado a partir de la venta."""
@@ -116,8 +274,11 @@ def _obtener_o_crear_receipt(comprobante, venta):
         return comprobante.receipt
 
     punto_venta = _obtener_punto_venta()
-    persona = venta.cliente.persona
-    tipo_documento, numero_documento = _resolver_documento_comprador(persona)
+    cliente = venta.cliente
+    persona = cliente.persona
+    codigo_factura = _tipo_comprobante_para_cliente(cliente)
+    discrimina_iva = codigo_factura in (CODIGO_FACTURA_A, CODIGO_FACTURA_B)
+    tipo_documento, numero_documento = _resolver_documento_comprador(persona, codigo_factura == CODIGO_FACTURA_A)
     total = venta.monto - venta.descuento
     # Obligatorio desde la RG 5616 (error 10246 si se omite) -se resuelve con el mismo mapeo
     # que ya se usaba sólo para el PDF (CONDICION_IVA_CLIENTE_ARCA), ahora también contra la
@@ -126,23 +287,30 @@ def _obtener_o_crear_receipt(comprobante, venta):
     # Inscripto", dado de baja hace años), queda en None y ARCA lo va a rechazar con el mismo
     # error 10246 -mensaje_error lo deja claro, no hace falta adivinar acá qué poner.
     condicion_iva_receptor = ClientVatCondition.objects.filter(
-        description=CONDICION_IVA_CLIENTE_ARCA.get(venta.cliente.condicion_iva, 'Consumidor Final'),
+        description=CONDICION_IVA_CLIENTE_ARCA.get(cliente.condicion_iva, 'Consumidor Final'),
     ).first()
 
     receipt = Receipt.objects.create(
         point_of_sales=punto_venta,
-        receipt_type=ReceiptType.objects.get(code=CODIGO_FACTURA_C),
+        receipt_type=ReceiptType.objects.get(code=codigo_factura),
         concept=ConceptType.objects.get(code=CODIGO_CONCEPTO_PRODUCTOS),
         document_type=DocumentType.objects.get(code=tipo_documento),
         document_number=numero_documento,
         issued_date=_resolver_fecha_comprobante(venta),
         total_amount=total,
         net_untaxed=0,
-        net_taxed=total,
+        # Factura A/B: arranca en 0, se completa después de crear el Receipt (los Vat necesitan
+        # su pk) -ver más abajo. Factura C: el total entero es "neto", no se discrimina IVA.
+        net_taxed=0 if discrimina_iva else total,
         exempt_amount=0,
         currency=CurrencyType.objects.get(code=CODIGO_MONEDA_PESOS),
         client_vat_condition=condicion_iva_receptor,
     )
+
+    if discrimina_iva:
+        receipt.net_taxed = _crear_vat_receipt(receipt, venta)
+        receipt.save(update_fields=['net_taxed'])
+
     comprobante.receipt = receipt
     comprobante.save(update_fields=['receipt'])
     return receipt
@@ -150,47 +318,16 @@ def _obtener_o_crear_receipt(comprobante, venta):
 
 def _crear_entradas_receipt(receipt, venta):
     """Renglones del comprobante, sólo para el PDF -ARCA nunca los recibe, sólo conoce los
-    totales del Receipt (`total_amount`/`net_taxed`)-. Uno por artículo vendido; si la venta
-    tuvo descuento a nivel total, se reparte como `discount` entre esos mismos renglones (a
-    prorrata de lo que pesa cada uno en el bruto) en vez de agregar un renglón "Descuento"
-    aparte con precio negativo: `ReceiptEntry` exige por constraint que
-    `discount <= quantity * unit_price` en cada fila (no se puede faltar a esto armando un
-    renglón ficticio), y además el bruto de un sólo artículo puede no alcanzar para "absorber"
-    todo el descuento. El redondeo de cada parte se ajusta en el último renglón para que la
-    suma de los `discount` dé exactamente `venta.descuento`, ni un centavo de más o de menos —
-    pero el último renglón también puede tener un bruto chico: si el redondeo de los renglones
-    anteriores le dejó más resto del que su propio bruto puede absorber (pasa con varios
-    artículos y un descuento cercano al 100% del total), ese excedente se empuja hacia atrás, a
-    renglones anteriores que todavía tengan margen, en vez de violar el constraint.
+    totales del Receipt (`total_amount`/`net_taxed`/los `Vat`)-. Uno por artículo vendido; si
+    la venta tuvo descuento a nivel total, se reparte como `discount` entre esos mismos
+    renglones (`_prorratear`) en vez de agregar un renglón "Descuento" aparte con precio
+    negativo: `ReceiptEntry` exige por constraint que `discount <= quantity * unit_price` en
+    cada fila (no se puede faltar a esto armando un renglón ficticio), y además el bruto de un
+    sólo artículo puede no alcanzar para "absorber" todo el descuento.
     """
     articulos = list(venta.ventaarticulo_set.all())
-    total_bruto = sum((a.cantidad_peso * a.precio_promocion for a in articulos), Decimal('0'))
-    descuento_total = venta.descuento or Decimal('0')
-
     brutos = [articulo.cantidad_peso * articulo.precio_promocion for articulo in articulos]
-    descuentos = [Decimal('0')] * len(articulos)
-
-    if descuento_total and total_bruto:
-        descuento_restante = descuento_total
-        for indice, bruto in enumerate(brutos):
-            es_ultimo = indice == len(articulos) - 1
-            if es_ultimo:
-                descuento_linea = min(descuento_restante, bruto)
-            else:
-                descuento_linea = (descuento_total * bruto / total_bruto).quantize(CENTAVO, rounding=ROUND_HALF_UP)
-                descuento_linea = min(descuento_linea, bruto, descuento_restante)
-            descuentos[indice] = descuento_linea
-            descuento_restante -= descuento_linea
-
-        for indice in range(len(articulos) - 2, -1, -1):
-            if descuento_restante <= 0:
-                break
-            margen = brutos[indice] - descuentos[indice]
-            if margen <= 0:
-                continue
-            extra = min(margen, descuento_restante)
-            descuentos[indice] += extra
-            descuento_restante -= extra
+    descuentos = _prorratear(brutos, venta.descuento or Decimal('0'))
 
     for articulo, bruto, descuento_linea in zip(articulos, brutos, descuentos):
         ReceiptEntry.objects.create(
@@ -199,6 +336,10 @@ def _crear_entradas_receipt(receipt, venta):
             quantity=articulo.cantidad_peso,
             unit_price=articulo.precio_promocion,
             discount=descuento_linea,
+            # Sólo para mostrar la alícuota en el renglón del PDF -si no hay un VatType cargado
+            # para esa alícuota (no debería pasar si _crear_vat_receipt ya corrió sin error para
+            # este mismo Receipt), el renglón simplemente no la muestra.
+            vat=_vat_type_para_porcentaje(articulo.articulo.categoria.tipo_iva.porcentaje),
         )
 
 
@@ -277,30 +418,39 @@ def generar_y_emitir_comprobante(venta):
 
 
 def _crear_nota_credito(comprobante):
-    """Arma (sin validar todavía) la Nota de Crédito C que anula totalmente la Factura C ya
-    emitida de `comprobante`. Una Factura C con CAE ya otorgado no se puede editar ni "borrar"
-    ante ARCA -la Nota de Crédito es el mecanismo fiscal para compensarla por el mismo importe,
-    referenciándola vía `related_receipts`; el Receipt original queda intacto, sigue EMITIDO.
+    """Arma (sin validar todavía) la Nota de Crédito (A/B/C, la que corresponda) que anula
+    totalmente la Factura ya emitida de `comprobante`. Una Factura con CAE ya otorgado no se
+    puede editar ni "borrar" ante ARCA -la Nota de Crédito es el mecanismo fiscal para
+    compensarla por el mismo importe, referenciándola vía `related_receipts`; el Receipt
+    original queda intacto, sigue EMITIDO.
 
     Reusa los mismos datos ya cargados en el Receipt original (tipo/número de documento,
-    condición de IVA, moneda) en vez de recalcularlos desde `venta`/`persona` -tienen que
-    coincidir exacto con lo que se declaró en la factura que se está anulando, sin importar si
-    esos datos del cliente cambiaron después."""
+    condición de IVA, moneda, IVA discriminado si lo tiene) en vez de recalcularlos desde
+    `venta`/`persona`/el catálogo actual -tienen que coincidir exacto con lo que se declaró en
+    la factura que se está anulando, sin importar si esos datos (o los tipo_iva del catálogo)
+    cambiaron después. El tipo de Nota de Crédito sale del tipo de Factura que tiene el Receipt
+    original (`NOTA_CREDITO_POR_FACTURA`), no de la condición de IVA actual del cliente -por si
+    cambió entre la emisión y la anulación."""
     receipt_original = comprobante.receipt
+    codigo_nota_credito = NOTA_CREDITO_POR_FACTURA[int(receipt_original.receipt_type.code)]
     nota_credito = Receipt.objects.create(
         point_of_sales=receipt_original.point_of_sales,
-        receipt_type=ReceiptType.objects.get(code=CODIGO_NOTA_CREDITO_C),
+        receipt_type=ReceiptType.objects.get(code=codigo_nota_credito),
         concept=receipt_original.concept,
         document_type=receipt_original.document_type,
         document_number=receipt_original.document_number,
         issued_date=timezone.now().date(),
         total_amount=receipt_original.total_amount,
         net_untaxed=0,
-        net_taxed=receipt_original.total_amount,
+        net_taxed=receipt_original.net_taxed,
         exempt_amount=0,
         currency=receipt_original.currency,
         client_vat_condition=receipt_original.client_vat_condition,
     )
+    for vat in receipt_original.vat.all():
+        Vat.objects.create(
+            receipt=nota_credito, vat_type=vat.vat_type, base_amount=vat.base_amount, amount=vat.amount,
+        )
     nota_credito.related_receipts.add(receipt_original)
     comprobante.nota_credito = nota_credito
     comprobante.save(update_fields=['nota_credito'])
@@ -325,9 +475,10 @@ def _generar_pdf_nota_credito(nota_credito):
 
 
 def anular_comprobante(comprobante):
-    """Anula totalmente, ante ARCA, un comprobante ya EMITIDO -emite una Nota de Crédito C por
-    el mismo importe en vez de intentar revertir la Factura C original (imposible: un CAE ya
-    otorgado es definitivo). Si el intento anterior de anular quedó en error, reintenta sobre
+    """Anula totalmente, ante ARCA, un comprobante ya EMITIDO -emite una Nota de Crédito (A/B/C,
+    la que corresponda según la Factura original) por el mismo importe en vez de intentar
+    revertir la Factura original (imposible: un CAE ya otorgado es definitivo). Si el intento
+    anterior de anular quedó en error, reintenta sobre
     la misma Nota de Crédito ya creada en vez de duplicarla -mismo patrón que
     `generar_y_emitir_comprobante`/`_obtener_o_crear_receipt`.
 

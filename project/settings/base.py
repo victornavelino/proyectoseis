@@ -48,6 +48,12 @@ LOGO_URL = env('LOGO_URL', default='')
 # pollería imprime en un papel de 48mm) -> configurable por variable de entorno en vez de
 # hardcodeado, para no tener que tocar código por cada instancia con una impresora distinta.
 TICKET_ANCHO_MM = env.int('TICKET_ANCHO_MM', default=58)
+# Condición frente al IVA del NEGOCIO emisor (no la del cliente) -decide si `facturacion`
+# factura siempre Factura C sin discriminar IVA (Monotributo) o Factura A/B con IVA discriminado
+# según el cliente (Responsable Inscripto). No las 3 instancias tienen la misma condición (ver
+# DEC-017: Carnicería Virgen del Valle es Responsable Inscripto) -default 'monotributo' preserva
+# el comportamiento original (DEC-011) para la instancia que no setee esta variable.
+FACTURACION_CONDICION_EMISOR = env('FACTURACION_CONDICION_EMISOR', default='monotributo')
 
 ALLOWED_HOSTS = env.list('DJANGO_ALLOWED_HOSTS', default=['*'])  # noqa
 

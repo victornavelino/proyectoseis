@@ -23,3 +23,9 @@ class ComprobanteNoEmitidoError(FacturacionError):
 class ComprobanteYaAnuladoError(FacturacionError):
     """Ya existe una Nota de Crédito validada por ARCA para este comprobante; no se puede
     anular dos veces el mismo comprobante."""
+
+
+class ClienteSinCuitValidoError(FacturacionError):
+    """El cliente es Responsable Inscripto (corresponde Factura A), pero su documento cargado
+    no es un CUIT válido de 11 dígitos -ARCA rechaza una Factura A sin el CUIT real del
+    receptor, a diferencia de B/C que sí admiten "consumidor final sin identificar"."""
