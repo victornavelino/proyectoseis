@@ -533,6 +533,67 @@ negocio va a dar el mismo 500.
 
 ---
 
+## DEC-017: Carnicería Virgen del Valle es Responsable Inscripto, no Monotributo -Factura A/B con
+IVA discriminado, setting `FACTURACION_CONDICION_EMISOR` por instancia
+
+**Cambio de alcance real, no un ajuste de diseño**: DEC-011 asumió Monotributo (Factura C, IVA no
+discriminado) para las 3 instancias por igual, en base a la suposición inicial del usuario. Al
+preparar las preguntas para el dueño del comercio (ver `docs/modernizacion/ESTADO.md`), la
+respuesta real fue: Responsable Inscripto, con clave fiscal nivel 3, Punto de Venta 2 ya en uso
+("sí facturan" con otro sistema hoy), y factura a consumidor final, al Estado (Factura B), a
+comedores (Factura B) y a otros responsables inscriptos (Factura A) — nunca sólo Factura C.
+Confirmado explícitamente por el usuario que es el mismo comercio (Carnicería Virgen del Valle),
+no uno nuevo: "pensé que con lo de monotributo quedábamos cubiertos, pero veo que no es así".
+
+**Por qué no se asume el mismo régimen para las 3 instancias**: pollería y verdulería corren el
+mismo código pero son comercios distintos, con su propia condición frente al IVA, todavía sin
+confirmar. Generalizar a Responsable Inscripto por defecto para las 3 hubiera sido tan arriesgado
+como el error original (asumir Monotributo para las 3) — en vez de eso, se agregó el setting
+`FACTURACION_CONDICION_EMISOR` (`project/settings/base.py`, convención env-driven como
+`TICKET_ANCHO_MM`), con default `'monotributo'` que preserva el comportamiento de DEC-011/012/013
+sin tocar nada para una instancia que no setee la variable. Carnicería es la única que la va a
+tener en `'responsable_inscripto'`.
+
+**Diseño de la emisión con IVA discriminado** (`facturacion/services.py`): con
+`FACTURACION_CONDICION_EMISOR='responsable_inscripto'`, el tipo de comprobante depende del
+`condicion_iva` del `Cliente` — Responsable Inscripto → Factura A (código 1), cualquier otro caso
+(Consumidor Final, Exento, Monotributo, Responsable No Inscripto) → Factura B (código 6). Factura
+A exige el CUIT real del receptor (`DocTipo=80`, 11 dígitos) — a diferencia de B/C, ARCA la
+rechaza con "Consumidor Final sin identificar" (ver DEC-014). Si el cliente es Responsable
+Inscripto pero su `documento_identidad` cargado no es un CUIT válido de 11 dígitos, se levanta
+`ClienteSinCuitValidoError` en vez de facturar mal — error de carga de datos, no algo que el
+código deba adivinar.
+
+El IVA se discrimina agrupando los artículos vendidos por `categoria.tipo_iva.porcentaje`, un
+`Vat` (modelo real de `django-afip`, por comprobante, no por renglón) por cada alícuota distinta
+presente en la venta, mapeada al código real de ARCA (`VatType`: 4=10.5%, 5=21%, entre otros).
+Igual que en DEC-013, lo único que importa para que ARCA acepte el comprobante es que
+`net_taxed + Σ Vat.amount == total_amount` **exacto** — se logra definiendo `Vat.amount` como el
+resto (`bruto_del_grupo - neto_del_grupo`) en vez de calcularlo de forma independiente y redondear
+cada lado por separado, mismo principio que ya se usaba para el descuento por renglón. El
+prorrateo del descuento de la venta entre grupos de alícuota reusa el mismo algoritmo de DEC-013
+(`_prorratear`, ahora factorizado como helper compartido en vez de estar inlineado sólo para el
+PDF). `anular_comprobante` genera la Nota de Crédito que corresponde al tipo de la factura
+original (A→3, B→8, C→13, no siempre C) y replica el mismo desglose de `Vat`.
+
+**Hallazgo de datos, no de código, que bloquea facturar bien aunque el código ya esté listo**: el
+catálogo real de `TipoIva` tiene sólo 2 filas (21% y 10.5%), pero las 6 `Categoria` reales están
+**todas** cargadas hoy en 10.5%, incluidas "Vinos" y "Conservas y condimentos" (deberían ser 21%
+por ley). El código lee lo que esté configurado, sea correcto o no — lo anota en
+`docs/modernizacion/ESTADO.md` como pendiente del usuario (corregir la categoría y avisar al
+dueño), no bloquea el desarrollo pero sí bloquea emitir una Factura A/B con el IVA real correcto
+hasta que se corrija.
+
+**Pendiente, no resuelto por esta decisión**: confirmar el régimen real de pollería y verdulería
+(quedan en Monotributo/Factura C por el default hasta entonces); si el hecho de que ya facturan
+hoy con otro sistema en el Punto de Venta 2 implica algún requisito de continuidad de numeración
+(a priori no debería, `fetch_last_receipt_number()` ya consulta el último número real a ARCA antes
+de emitir, pero no se verificó explícitamente contra ARCA real todavía); certificado real de ARCA
+para Carnicería Virgen del Valle (el dueño todavía no lo tiene — trámite administrativo, no
+código).
+
+---
+
 ## Decisiones pendientes (a resolver con el usuario cuando corresponda su etapa)
 
 Estas **no son decisiones tomadas**, son los puntos donde la auditoría (o el trabajo de una

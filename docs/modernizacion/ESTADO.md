@@ -1,6 +1,6 @@
 # Estado del proyecto
 
-_Última actualización: 2026-11-28._
+_Última actualización: 2026-12-22._
 
 ## Resumen en una frase
 
@@ -53,13 +53,23 @@ esta rama:
    1.5.8), `weasyprint` (bajado de 69.0 a 67.0 por una dependencia transitiva de `django-afip`,
    re-verificado que no cambia el render de los tickets existentes). Ver `DECISIONES.md` para el
    detalle de cada pin y por qué.
-2. **App nueva `facturacion`**: emite comprobantes fiscales electrónicos (Factura C, para
-   comercios Monotributo — los 3 clientes actuales lo son) contra ARCA, vía `django-afip`.
-   `ComprobanteVenta` vincula una `Venta` con un `afip.Receipt`; `facturacion/services.py`
-   (`generar_y_emitir_comprobante`) hace la emisión a demanda (no automática al cobrar) y arma el
-   PDF con el QR que exige ARCA. Maneja el caso de cliente sin DNI numérico válido (factura como
-   "Consumidor Final sin identificar"). Nuevos endpoints: `POST /api/v1/comprobanteventa/emitir/`
-   y `GET /api/v1/comprobanteventa/<id>/imprimir/` — ver `API.md`.
+2. **App nueva `facturacion`**: emite comprobantes fiscales electrónicos contra ARCA vía
+   `django-afip`. `ComprobanteVenta` vincula una `Venta` con un `afip.Receipt`;
+   `facturacion/services.py` (`generar_y_emitir_comprobante`) hace la emisión a demanda (no
+   automática al cobrar) y arma el PDF con el QR que exige ARCA. Maneja el caso de cliente sin DNI
+   numérico válido (factura como "Consumidor Final sin identificar"). Nuevos endpoints:
+   `POST /api/v1/comprobanteventa/emitir/` y `GET /api/v1/comprobanteventa/<id>/imprimir/` — ver
+   `API.md`.
+   - Dos regímenes, según el setting `FACTURACION_CONDICION_EMISOR` (DEC-017): **Monotributo**
+     (default, preserva el comportamiento original) → siempre Factura C sin discriminar IVA;
+     **Responsable Inscripto** (Carnicería Virgen del Valle, confirmado por el dueño) → Factura A
+     (cliente Responsable Inscripto, exige CUIT válido) o Factura B (cualquier otro caso), con el
+     IVA discriminado por alícuota real de cada artículo vendido. `anular_comprobante` emite la
+     Nota de Crédito que corresponde al tipo de la factura original (A/B/C), no sólo C. Código
+     implementado y con tests (`test_factura_a_b_responsable_inscripto.py`) — **todavía sin
+     plantilla de ticket PDF propia para A/B** (usa la misma lógica de armado de `ReceiptEntry`
+     que C, pero el ticket impreso para A/B no tiene su propio template con el desglose de IVA
+     todavía, ver "Qué falta").
 3. **Botón "Facturar" en el frontend** (`VentasListPage`/`CobroVentaPage`): emite/reintenta y
    abre el PDF, con estados visuales (pendiente/error/emitido). Probado en navegador real con
    Playwright (login real, click en los tres estados, sin errores de consola ni 500) — pero
@@ -91,7 +101,12 @@ esta rama:
    **inmediatamente** — el volumen nuevo queda `root:root` por defecto y el contenedor corre como
    usuario no-root, así que sin este paso cualquier escritura (clave/certificado/CSR/PDF) da
    Server Error 500 (ver DEC-016, pasó en `devcarniceria`).
-5. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-4, y con confirmación
+5. **Plantillas de ticket PDF propias para Factura A/B y sus Notas de Crédito** (`code_1.html`,
+   `code_6.html`, `code_3.html`, `code_8.html`, espejando las que ya existen para C —
+   `code_11.html`/`code_13.html` — pero mostrando el desglose de IVA por alícuota en vez de un
+   monto único). El código de emisión de A/B ya está (ver DEC-017), pero el ticket impreso
+   todavía no refleja el IVA discriminado.
+6. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-5, y con confirmación
    explícita del usuario antes de pushear a `feature-dokploy` (dispara redeploy a las 3 instancias
    reales). Ya no hace falta traer nada de `feature-dokploy` antes (eso se hizo el 2026-11-28) —
    sólo confirmar que `feature-dokploy` no avanzó de nuevo mientras tanto
