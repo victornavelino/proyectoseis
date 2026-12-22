@@ -69,14 +69,21 @@ esta rama:
 
 ## Qué falta
 
-1. **Credenciales/certificado real de ARCA** (sandbox de homologación) para poder probar la
+1. **Corregir el `tipo_iva` de las categorías de artículos** (`Catálogo → Categorías`): las 6
+   categorías reales de Carnicería Virgen del Valle están TODAS cargadas en 10,5% hoy, incluidas
+   "Vinos" y "Conservas y condimentos" — la alícuota reducida (10,5%) sólo corresponde a
+   carne/achuras frescas sin elaborar; productos envasados/elaborados y bebidas alcohólicas van al
+   21% general. Pendiente: el usuario lo corrige y avisa al dueño — bloquea emitir Factura A/B con
+   el IVA discriminado correcto (ver DEC-017), aunque no bloquea el código en sí (el cálculo lee
+   el porcentaje cargado en cada categoría, sea cual sea).
+2. **Credenciales/certificado real de ARCA** (sandbox de homologación) para poder probar la
    emisión de punta a punta contra el servicio real, no contra un mock. Sin esto, el flujo de
    `generar_y_emitir_comprobante` está verificado por tests y por inspección manual del PDF
    generado, pero nunca ejecutado contra ARCA de verdad.
-2. **Entorno de prueba en Dokploy** apuntando a `feature-afip`, con su propia base de datos (no
+3. **Entorno de prueba en Dokploy** apuntando a `feature-afip`, con su propia base de datos (no
    la de producción) — ver guía dada en conversación, pendiente de ejecutar en el panel real de
    Dokploy (sin acceso a él desde las sesiones de código).
-3. **Agregar un volumen persistente para `MEDIA_ROOT`** (`/opt/carniceriavv/media/`) a **las 3
+4. **Agregar un volumen persistente para `MEDIA_ROOT`** (`/opt/carniceriavv/media/`) a **las 3
    instancias de producción** en Dokploy, antes de cargar ahí los certificados reales de ARCA —
    ver DEC-016. Sin esto, cualquier redeploy posterior a cargar el certificado real lo borra (pasó
    en `devcarniceria`, obligó a rehacer todo el trámite de WSASS). **Al agregar el volumen, correr
@@ -84,7 +91,7 @@ esta rama:
    **inmediatamente** — el volumen nuevo queda `root:root` por defecto y el contenedor corre como
    usuario no-root, así que sin este paso cualquier escritura (clave/certificado/CSR/PDF) da
    Server Error 500 (ver DEC-016, pasó en `devcarniceria`).
-4. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-3, y con confirmación
+5. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-4, y con confirmación
    explícita del usuario antes de pushear a `feature-dokploy` (dispara redeploy a las 3 instancias
    reales). Ya no hace falta traer nada de `feature-dokploy` antes (eso se hizo el 2026-11-28) —
    sólo confirmar que `feature-dokploy` no avanzó de nuevo mientras tanto
@@ -97,11 +104,11 @@ esta rama:
      "Acceso completo (staff)"; el grupo real de cajeros en cada negocio puede no llamarse igual
      que el "Acceso operativo (ventas y caja)" definido en código, confirmar el nombre real en
      cada base antes de tildarlo.
-5. Del roadmap original, lo que seguía pendiente ya antes de todo esto y nadie retomó: Stock/
+6. Del roadmap original, lo que seguía pendiente ya antes de todo esto y nadie retomó: Stock/
    Inventario (bloqueado, DEC-004), Reportes/exportaciones, Permisos finos más allá de lo ya hecho,
    Testing de frontend (no hay test runner configurado), Limpieza de código legacy. Ver
    `ROADMAP.md`.
-6. Decisiones pendientes sin urgencia (ver `DECISIONES.md` § Decisiones pendientes): PEND-E
+7. Decisiones pendientes sin urgencia (ver `DECISIONES.md` § Decisiones pendientes): PEND-E
    (compras/proveedores), PEND-I (`drf-social-oauth2` roto, evidencia ya encontrada), PEND-J
    (anular venta cobrada — sólo la parte de venta/caja/cta.cte.: el lado fiscal ya está resuelto,
    ver `facturacion.services.anular_comprobante`).
