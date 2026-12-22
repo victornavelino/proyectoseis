@@ -160,3 +160,43 @@ def test_excepcion_al_anular_no_propaga_y_queda_mensaje_error(comprobante_emitid
 
     assert not resultado.esta_anulado
     assert 'ARCA no responde' in resultado.mensaje_error_nota_credito
+
+
+@pytest.mark.django_db
+def test_reintento_de_nota_de_credito_interrumpida_libera_el_numero_pisado(venta_cobrada, mocker):
+    # Mismo riesgo que en generar_y_emitir_comprobante (ver
+    # test_generar_y_emitir_comprobante.py::test_reintento_despues_de_interrupcion_de_red_libera_el_numero_pisado):
+    # una Nota de Crédito interrumpida a mitad de la llamada a ARCA, después de que django_afip
+    # ya le asignó un `receipt_number`, lo dejaba pisado para siempre y bloqueaba facturar
+    # cualquier comprobante nuevo del mismo punto de venta/tipo al que ARCA le tocara ese mismo
+    # "próximo número". Usa `venta_cobrada` (no `comprobante_emitido`) para controlar
+    # `Receipt.validate()` desde el propio test -mismo motivo que
+    # `test_reintento_despues_de_error_en_anular_reutiliza_la_misma_nota_credito`: un segundo
+    # `autospec=True` sobre un atributo ya mockeado revienta con `InvalidSpecError`.
+    mock_validate = mocker.patch.object(
+        Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa,
+    )
+    comprobante = generar_y_emitir_comprobante(venta_cobrada)
+
+    def _interrumpir(receipt, ticket=None, raise_=False):
+        receipt.receipt_number = 7
+        receipt.save(update_fields=['receipt_number'])
+        raise ConnectionError('ARCA no responde')
+
+    mock_validate.side_effect = _interrumpir
+    primer_intento = anular_comprobante(comprobante)
+    assert not primer_intento.esta_anulado
+    primer_intento.nota_credito.refresh_from_db()
+    assert primer_intento.nota_credito.receipt_number == 7
+
+    mocker.patch.object(Receipt, 'revalidate', autospec=True, return_value=None)
+
+    def _confirmar_numero_liberado_y_emitir(receipt, ticket=None, raise_=False):
+        assert receipt.receipt_number is None, 'el número pisado debería haberse liberado antes de reintentar'
+        return _simular_validacion_exitosa(receipt, ticket, raise_)
+
+    mock_validate.side_effect = _confirmar_numero_liberado_y_emitir
+
+    segundo_intento = anular_comprobante(comprobante)
+
+    assert segundo_intento.esta_anulado

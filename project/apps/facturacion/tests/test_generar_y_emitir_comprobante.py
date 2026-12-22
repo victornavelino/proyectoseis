@@ -272,3 +272,70 @@ def test_sin_punto_de_venta_configurado_levanta_error(venta):
 
     with pytest.raises(SinConfiguracionAfipError):
         generar_y_emitir_comprobante(venta)
+
+
+def _interrumpir_despues_de_asignar_numero(receipt, ticket=None, raise_=False):
+    """Simula lo que hace `ReceiptQuerySet.validate()` (django_afip) internamente:
+    `_assign_numbers()` corre primero y guarda el número en la base ANTES de llamar a ARCA -acá
+    se corta la conexión justo en ese punto, antes de llegar al paso que limpia el número
+    (`.update(receipt_number=None)`) si `validate()` llega a terminar de correr. Deja al Receipt
+    en el mismo estado "interrumpido" que dejaría una caída de red real a mitad de la llamada
+    SOAP: con receipt_number ya asignado, pero sin ReceiptValidation."""
+    receipt.receipt_number = 7
+    receipt.save(update_fields=['receipt_number'])
+    raise ConnectionError('ARCA no responde')
+
+
+@pytest.mark.django_db
+def test_reintento_despues_de_interrupcion_de_red_libera_el_numero_pisado(venta, mocker):
+    # Antes del fix: un `receipt_number` pisado por una interrupción de red (no limpiado por
+    # django_afip porque `validate()` nunca llegó a terminar) se mantenía ahí para siempre en
+    # cualquier reintento -y bloqueaba facturar CUALQUIER venta nueva del mismo punto de
+    # venta/tipo de comprobante en cuanto a esa le tocara el mismo "próximo número" (porque ARCA
+    # nunca llegó a ver al anterior, su último autorizado no avanzó), con un IntegrityError de
+    # clave duplicada. Ver `_recuperar_numero_interrumpido`.
+    mock_validate = mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_interrumpir_despues_de_asignar_numero)
+    comprobante = generar_y_emitir_comprobante(venta)
+    assert comprobante.estado == ComprobanteVenta.ERROR
+    comprobante.receipt.refresh_from_db()
+    assert comprobante.receipt.receipt_number == 7
+
+    # ARCA nunca recibió el pedido interrumpido -`revalidate()` no encuentra nada.
+    mocker.patch.object(Receipt, 'revalidate', autospec=True, return_value=None)
+
+    def _confirmar_numero_liberado_y_emitir(receipt, ticket=None, raise_=False):
+        assert receipt.receipt_number is None, 'el número pisado debería haberse liberado antes de reintentar'
+        return _simular_validacion_exitosa(receipt, ticket, raise_)
+
+    mock_validate.side_effect = _confirmar_numero_liberado_y_emitir
+
+    segundo_intento = generar_y_emitir_comprobante(venta)
+
+    assert segundo_intento.estado == ComprobanteVenta.EMITIDO
+
+
+@pytest.mark.django_db
+def test_reintento_no_pisa_el_numero_si_arca_ya_habia_procesado_la_interrupcion(venta, mocker):
+    # La interrupción pudo haber pasado sólo de nuestro lado (ej. se cortó la conexión leyendo
+    # la respuesta), DESPUÉS de que ARCA ya procesó el pedido y le dio un CAE real -en ese caso
+    # no hay que liberar el número ni volver a mandarlo, `revalidate()` ya lo trae.
+    mock_validate = mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_interrumpir_despues_de_asignar_numero)
+    comprobante = generar_y_emitir_comprobante(venta)
+    assert comprobante.estado == ComprobanteVenta.ERROR
+
+    def _arca_ya_lo_tenia(receipt):
+        return ReceiptValidation.objects.create(
+            receipt=receipt, processed_date=timezone.now(), cae='99999999999999', cae_expiration=date(2030, 1, 1),
+        )
+
+    mocker.patch.object(Receipt, 'revalidate', autospec=True, side_effect=_arca_ya_lo_tenia)
+    # Con la ReceiptValidation ya creada por `revalidate()`, un `validate()` real ni siquiera
+    # llegaría a llamar a ARCA de nuevo (filtra `validation__isnull=True`) -acá, mockeado, sólo
+    # hace falta que no rompa nada si corre.
+    mock_validate.side_effect = lambda receipt, ticket=None, raise_=False: []
+
+    segundo_intento = generar_y_emitir_comprobante(venta)
+
+    segundo_intento.receipt.refresh_from_db()
+    assert segundo_intento.receipt.receipt_number == 7  # no se pisó: ARCA ya lo tenía con ese número
+    assert segundo_intento.receipt.validation.cae == '99999999999999'

@@ -373,6 +373,35 @@ def _generar_pdf(receipt, venta):
     pdf.save_pdf()
 
 
+def _recuperar_numero_interrumpido(receipt):
+    """Si un intento anterior de `receipt.validate()` (django_afip) se interrumpió DESPUÉS de
+    asignarle un número de comprobante pero ANTES de terminar (ej. una caída de red a mitad de
+    la llamada SOAP a ARCA, no una respuesta de error de ARCA en sí -ver el docstring de
+    `ReceiptQuerySet.validate`), el `receipt_number` local queda asignado sin haberse autorizado
+    nunca: django_afip sólo lo limpia (`.update(receipt_number=None)`) cuando `validate()`
+    termina de correr, y una interrupción a mitad de camino salta ese paso.
+
+    Reintentar `validate()` tal cual en ese estado no reasigna un número nuevo
+    (`_assign_numbers` sólo toca receipts con `receipt_number` nulo) -lo mantiene "pisado", y
+    una venta nueva cualquiera cuyo Receipt le toque ese mismo próximo número (porque ARCA nunca
+    llegó a ver el anterior, su "último autorizado" no avanzó) revienta con un
+    `IntegrityError` de clave duplicada al querer asignárselo -exactamente lo que bloqueaba
+    facturar cualquier venta nueva hasta reintentar manualmente la vieja.
+
+    `revalidate()` (django_afip) primero chequea si ARCA en realidad sí lo procesó (la
+    interrupción pudo haber pasado sólo de nuestro lado, después de que el pedido ya había
+    llegado) -si encuentra un CAE real, no toca nada (`validate()` de abajo lo va a saltear por
+    `validation__isnull=True`); si no encuentra nada, limpia el número local para que la
+    próxima `validate()` le asigne uno nuevo, como si el intento interrumpido nunca hubiera
+    pasado."""
+    if not receipt.receipt_number or receipt.is_validated:
+        return
+    if receipt.revalidate() is not None:
+        return
+    receipt.receipt_number = None
+    receipt.save(update_fields=['receipt_number'])
+
+
 def generar_y_emitir_comprobante(venta):
     """Genera (si no existe) el ComprobanteVenta de `venta` y lo emite contra ARCA.
 
@@ -390,6 +419,7 @@ def generar_y_emitir_comprobante(venta):
     # ARCA no tiene que tirar abajo el endpoint que dispara la emisión. `receipt` ya quedó
     # creado y se reintenta sobre el mismo en la próxima llamada.
     try:
+        _recuperar_numero_interrumpido(receipt)
         errores = receipt.validate()
     except Exception as exc:
         comprobante.estado = ComprobanteVenta.ERROR
@@ -500,7 +530,11 @@ def anular_comprobante(comprobante):
 
     # Mismo criterio que en generar_y_emitir_comprobante: una falla de ARCA/red no debe
     # propagar, se guarda como mensaje de error y se reintenta después sobre la misma nota.
+    # Mismo riesgo de número "pisado" también -ver _recuperar_numero_interrumpido-: una nota
+    # de crédito interrumpida a mitad de la llamada a ARCA bloquearía después cualquier otra
+    # emisión nueva contra el mismo punto de venta/tipo de comprobante.
     try:
+        _recuperar_numero_interrumpido(nota_credito)
         errores = nota_credito.validate()
     except Exception as exc:
         comprobante.mensaje_error_nota_credito = str(exc)
