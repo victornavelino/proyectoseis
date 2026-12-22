@@ -1,9 +1,22 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.utils import timezone
+from django_afip.models import (
+    ConceptType,
+    CurrencyType,
+    DocumentType,
+    PointOfSales,
+    Receipt,
+    ReceiptType,
+    ReceiptValidation,
+    TaxPayer,
+    Vat,
+    VatType,
+)
 
 from caja.models import (
     Caja,
@@ -176,3 +189,88 @@ def test_todo_no_toca_catalogo_de_tarjetas(escenario_completo):
     call_command('limpiar_datos_prueba', '--todo', '--confirmar')
     assert TarjetaDeCredito.objects.count() == 1
     assert PlanTarjetaDeCredito.objects.count() == 1
+
+
+@pytest.fixture
+def point_of_sales(db):
+    ReceiptType.objects.create(code=11, description='Factura C', valid_from=date(2010, 1, 1))
+    ConceptType.objects.create(code=1, description='Productos', valid_from=date(2010, 1, 1))
+    DocumentType.objects.create(code=96, description='DNI', valid_from=date(2010, 1, 1))
+    CurrencyType.objects.create(code='PES', description='Pesos Argentinos', valid_from=date(2010, 1, 1))
+    VatType.objects.create(code=5, description='21%', valid_from=date(2010, 1, 1))
+    taxpayer = TaxPayer.objects.create(name='Mi Comercio', cuit=20267565393, is_sandboxed=True, active_since=date(2020, 1, 1))
+    return PointOfSales.objects.create(
+        owner=taxpayer, number=1, issuance_type='CAE', issuing_name='Mi Comercio', issuing_address='Calle Falsa 123',
+        vat_condition='Responsable Monotributo', gross_income_condition='Exento', sales_terms='Contado',
+    )
+
+
+def _crear_receipt(point_of_sales, receipt_number, con_iva_discriminado=False):
+    receipt = Receipt.objects.create(
+        point_of_sales=point_of_sales,
+        receipt_type=ReceiptType.objects.get(code=11),
+        concept=ConceptType.objects.get(code=1),
+        document_type=DocumentType.objects.get(code=96),
+        document_number=22222222,
+        issued_date=timezone.now().date(),
+        total_amount=Decimal('1000.00'),
+        net_untaxed=0,
+        net_taxed=Decimal('1000.00') if not con_iva_discriminado else Decimal('826.45'),
+        exempt_amount=0,
+        currency=CurrencyType.objects.get(code='PES'),
+        currency_quote=1,
+        receipt_number=receipt_number,
+    )
+    if con_iva_discriminado:
+        Vat.objects.create(receipt=receipt, vat_type=VatType.objects.get(code=5), base_amount=Decimal('826.45'), amount=Decimal('173.55'))
+    return receipt
+
+
+@pytest.mark.django_db
+def test_ventas_borra_el_receipt_huerfano_sin_autorizar_y_su_iva(escenario_completo, point_of_sales):
+    # El escenario real que motivó esto: una emisión interrumpida a mitad de la llamada a ARCA
+    # (ver facturacion.services._recuperar_numero_interrumpido) deja un Receipt local con
+    # receipt_number ya asignado pero sin ReceiptValidation -nunca se autorizó de verdad. Antes,
+    # --ventas borraba el ComprobanteVenta pero dejaba ese Receipt huérfano en la base, con su
+    # número "pisado" -la próxima venta a la que ARCA le tocara ese mismo número rompía con un
+    # IntegrityError de clave duplicada al facturar.
+    receipt_sin_autorizar = _crear_receipt(point_of_sales, receipt_number=7, con_iva_discriminado=True)
+    comprobante = escenario_completo['venta'].comprobante
+    comprobante.receipt = receipt_sin_autorizar
+    comprobante.estado = ComprobanteVenta.ERROR
+    comprobante.save(update_fields=['receipt', 'estado'])
+
+    call_command('limpiar_datos_prueba', '--ventas', '--confirmar')
+
+    assert not Receipt.objects.filter(pk=receipt_sin_autorizar.pk).exists()
+    assert Vat.objects.count() == 0
+    # el número queda libre: una venta nueva ahora sí puede usarlo sin colisionar
+    _crear_receipt(point_of_sales, receipt_number=7)
+
+
+@pytest.mark.django_db
+def test_ventas_no_borra_el_receipt_huerfano_que_ya_tiene_cae_real(escenario_completo, point_of_sales):
+    receipt_autorizado = _crear_receipt(point_of_sales, receipt_number=3)
+    ReceiptValidation.objects.create(
+        receipt=receipt_autorizado, processed_date=timezone.now(), cae='12345678901234', cae_expiration=date(2030, 1, 1),
+    )
+    comprobante = escenario_completo['venta'].comprobante
+    comprobante.receipt = receipt_autorizado
+    comprobante.estado = ComprobanteVenta.EMITIDO
+    comprobante.save(update_fields=['receipt', 'estado'])
+
+    call_command('limpiar_datos_prueba', '--ventas', '--confirmar')
+
+    assert Receipt.objects.filter(pk=receipt_autorizado.pk).exists()
+
+
+@pytest.mark.django_db
+def test_dry_run_de_ventas_no_borra_ningun_receipt_huerfano(escenario_completo, point_of_sales):
+    receipt_sin_autorizar = _crear_receipt(point_of_sales, receipt_number=7)
+    comprobante = escenario_completo['venta'].comprobante
+    comprobante.receipt = receipt_sin_autorizar
+    comprobante.save(update_fields=['receipt'])
+
+    call_command('limpiar_datos_prueba', '--ventas')  # sin --confirmar
+
+    assert Receipt.objects.filter(pk=receipt_sin_autorizar.pk).exists()

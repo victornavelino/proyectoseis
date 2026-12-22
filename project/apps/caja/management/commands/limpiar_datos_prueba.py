@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import ProtectedError
+from django_afip.models import Receipt, ReceiptEntry, ReceiptPDF, Vat
 
 from caja.models import Caja, CobroVenta, CuponPagoTarjeta, MovimientoCaja, PagoQr, PagoTransferencia
 from cliente.models import Cliente
@@ -130,16 +131,54 @@ class Command(BaseCommand):
             'Movimientos de cta. corriente ligados a una venta', confirmar,
         )
         # ComprobanteVenta.venta es PROTECT (facturacion/models.py) -si una venta ya se facturó
-        # ante ARCA, hay que borrar primero su comprobante para poder borrar la venta. No borra
-        # el Receipt/ReceiptEntry/ReceiptValidation de django-afip -quedan huérfanos pero
-        # inofensivos (nada los referencia ya, y el número de comprobante que ARCA ya autorizó
-        # sigue existiendo del lado de ARCA sin importar lo que se borre acá).
-        total += self._contar_y_borrar(
-            ComprobanteVenta.objects.filter(venta__in=ventas), 'Comprobantes de facturación (ARCA)', confirmar,
+        # ante ARCA, hay que borrar primero su comprobante para poder borrar la venta.
+        comprobantes = ComprobanteVenta.objects.filter(venta__in=ventas)
+        # Receipt que quedarían huérfanos (nada los referencia ya) al borrar estos comprobantes
+        # -se capturan ANTES de borrar, porque después de borrar el ComprobanteVenta ya no hay
+        # forma de encontrarlos por acá.
+        receipt_ids_huerfanos = set(
+            comprobantes.exclude(receipt__isnull=True).values_list('receipt_id', flat=True),
+        ) | set(
+            comprobantes.exclude(nota_credito__isnull=True).values_list('nota_credito_id', flat=True),
         )
+        total += self._contar_y_borrar(comprobantes, 'Comprobantes de facturación (ARCA)', confirmar)
         total += self._contar_y_borrar(CobroVenta.objects.filter(venta__in=ventas), 'Cobros de venta', confirmar)
         total += self._contar_y_borrar(VentaArticulo.objects.filter(venta__in=ventas), 'Artículos de venta', confirmar)
         total += self._contar_y_borrar(ventas, 'Ventas', confirmar)
+        total += self._limpiar_receipts_huerfanos(receipt_ids_huerfanos, confirmar)
+        return total
+
+    def _limpiar_receipts_huerfanos(self, receipt_ids, confirmar):
+        """De los Receipt que quedan huérfanos al borrar sus ComprobanteVenta, sólo se borran
+        los que NUNCA llegaron a autorizarse ante ARCA (`validation__isnull=True`) -no son un
+        comprobante fiscal real, sólo un número local que una emisión interrumpida (caída de
+        red a mitad de la llamada a ARCA, ver facturacion.services._recuperar_numero_interrumpido)
+        pudo haber dejado asignado sin limpiar. Dejarlos huérfanos en la base (como se hacía
+        antes) no es inofensivo: ese número sigue bloqueado localmente, y la primera venta nueva
+        a la que ARCA le toque asignar ese mismo "próximo número" (porque nunca vio al anterior)
+        rompe con un IntegrityError de clave duplicada al facturar -esto pasó en la práctica.
+
+        Los que sí se autorizaron (tienen CAE real) NO se tocan -son un comprobante fiscal real
+        que existe ante ARCA más allá de que acá se haya borrado la venta/el ComprobanteVenta
+        que lo originó; no hay riesgo de colisión de número con ellos (ARCA ya los cuenta como
+        usados), y borrarlos tiraría un registro fiscal real sin necesidad."""
+        if not receipt_ids:
+            return 0
+        self.stdout.write(self.style.MIGRATE_HEADING('Comprobantes ARCA huérfanos sin autorizar'))
+        sin_autorizar = Receipt.objects.filter(id__in=receipt_ids, validation__isnull=True)
+        total = 0
+        total += self._contar_y_borrar(Vat.objects.filter(receipt__in=sin_autorizar), 'IVA discriminado', confirmar)
+        total += self._contar_y_borrar(ReceiptEntry.objects.filter(receipt__in=sin_autorizar), 'Renglones', confirmar)
+        total += self._contar_y_borrar(ReceiptPDF.objects.filter(receipt__in=sin_autorizar), 'PDFs', confirmar)
+        total += self._contar_y_borrar(sin_autorizar, 'Comprobantes sin CAE (sólo el número, nunca autorizado)', confirmar)
+
+        if not confirmar:
+            autorizados_huerfanos = Receipt.objects.filter(id__in=receipt_ids, validation__isnull=False).count()
+            if autorizados_huerfanos:
+                self.stdout.write(
+                    f'  (quedan {autorizados_huerfanos} huérfanos CON CAE real -no se tocan, son '
+                    'comprobantes fiscales válidos aunque ya no tengan venta asociada acá)'
+                )
         return total
 
     def _limpiar_cuentas_corrientes(self, confirmar):
