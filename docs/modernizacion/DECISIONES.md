@@ -594,6 +594,59 @@ código).
 
 ---
 
+## DEC-018: leyenda de Transparencia Fiscal al Consumidor (Ley 27.743) en los tickets, salvo
+Factura A; y el bug del comentario Django de una sola línea que la hizo saltar
+
+**Hallazgo, no pedido por el usuario**: comparando una Factura A real de otro comercio (foto)
+contra nuestros tickets, apareció un recuadro "Transparencia Fiscal (Ley 27.743)" / "IVA
+Contenido" que los nuestros no tienen. Es un requisito legal real y ya vigente, no cosmético: el
+Título VII de la Ley 27.743, reglamentado por la RG 5614/2024 de ARCA, obliga desde abril de 2025
+a mostrar, en comprobantes A/B/C/E, la leyenda "Régimen de Transparencia Fiscal al Consumidor
+(Ley 27.743)" junto con "IVA Contenido: [monto]" y "Otros Impuestos Nacionales Indirectos:
+[monto]". Una segunda foto (de otra carnicería de la competencia, mismo rubro) mostró lo mismo en
+un "Tique" (Cód. 083, de controlador fiscal) — confirma que el recuadro de IVA Contenido es un
+estándar real del rubro, no una particularidad de un solo comercio.
+
+**Alcance que se implementó — sólo Factura B y C, NO Factura A**: según la fuente más precisa
+encontrada (un PDF de un consejo profesional que cita la RG), el régimen alcanza a un Responsable
+Inscripto que facture a un cliente Consumidor Final, Monotributista o Exento — no a otro
+Responsable Inscripto. En este sistema, Factura A **siempre** es a un cliente Responsable
+Inscripto (ver DEC-017) — por diseño, fuera del alcance de la norma tal como se la encontró
+redactada — así que `code_1.html`/`code_3.html` (Factura A y su Nota de Crédito) no llevan el
+recuadro, y `code_6.html`/`code_8.html`/`code_11.html`/`code_13.html` sí. La foto de la Factura A
+de muestra sí mostraba el recuadro igual (a un cliente marcado RI) — puede ser ese comercio
+mostrándolo de más por las dudas, o un matiz del alcance real que no se pudo confirmar contra el
+texto oficial de la RG (los dominios de ARCA/boletín oficial y varios blogs contables no eran
+alcanzables desde esta sesión, sólo vía el resumen que arma la propia búsqueda web). **Si en algún
+momento se puede confirmar el texto oficial y el alcance real incluye Factura A entre
+Responsables Inscriptos, hay que agregar el include también ahí.**
+
+**Cómo se calcula "IVA Contenido"**: `total_amount - net_untaxed - net_taxed - exempt_amount`
+(`facturacion.templatetags.facturaciontags.iva_contenido`) — el mismo despeje de la ecuación de
+ARCA que ya se usaba para discriminar el IVA (DEC-017): da exactamente `Σ Vat.amount` para B
+(coincide con el desglose de `_desglose_iva.html`) y da `$0` para C sin necesidad de un `if`
+aparte (Monotributo no tiene `Vat` adjunto, así que `total_amount == net_taxed`, la resta da 0 —
+coincide con lo que hacen otros sistemas reales, que muestran el recuadro con IVA Contenido en
+$0 para el monotributista en vez de omitirlo). "Otros Impuestos Nacionales Indirectos" queda
+hardcodeado en `$0` -no hay otros tributos nacionales indirectos implementados en este sistema.
+
+**Bug real encontrado haciendo esto, ya corregido**: el primer intento escribió el comentario
+explicativo de `_desglose_iva.html` y `_transparencia_fiscal.html` con la sintaxis corta de
+Django `{# ... #}` abarcando varios renglones. Django **no soporta** que ese comentario corto
+tenga un salto de línea adentro (limitación documentada, no una falla nueva) — cuando lo tiene,
+dejó de reconocerlo como comentario y lo imprimió **literal, visible, en el PDF real** (se vio
+recién al mirar el PDF renderizado, no alcanzaba con que `mensaje_error` quedara vacío y el test
+pasara). Se corrigió pasando esos comentarios a la sintaxis de bloque (que sí soporta varios
+renglones), y se agregó `test_templates_receipts.py::test_ningun_template_de_receipts_tiene_un_comentario_corto_multilinea`
+— un test parametrizado por archivo que escanea TODOS los `.html` de `receipts/` buscando
+`{# ... #}` con un salto de línea adentro, para que este error puntual no se pueda repetir en
+ningún template nuevo de esa carpeta sin que un test lo marque. **Lección**: para un template que
+se renderiza fuera del flujo normal (PDF vía `django_renderpdf`, sin ir a un navegador real), un
+test que sólo verifica que no hubo excepción/`mensaje_error` no alcanza — hace falta mirar el
+contenido renderizado de verdad al menos una vez (acá, generando el PDF real y abriéndolo).
+
+---
+
 ## Decisiones pendientes (a resolver con el usuario cuando corresponda su etapa)
 
 Estas **no son decisiones tomadas**, son los puntos donde la auditoría (o el trabajo de una

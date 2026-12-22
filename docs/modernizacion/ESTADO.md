@@ -104,7 +104,9 @@ esta rama:
    `code_1.html`/`code_6.html`/`code_3.html`/`code_8.html` (más `_desglose_iva.html`, partial
    compartido) espejan las de Factura C (`code_11.html`/`code_13.html`) agregando el desglose de
    Neto Gravado + IVA por alícuota. Probado generando los 4 comprobantes de punta a punta (PDF
-   real con WeasyPrint, CAE simulado) — ver DEC-017.
+   real con WeasyPrint, CAE simulado) — ver DEC-017. También se agregó la leyenda "Régimen de
+   Transparencia Fiscal al Consumidor (Ley 27.743)" + "IVA Contenido" (obligatoria desde abril de
+   2025, RG 5614/2024 ARCA) a Factura B y C — no a Factura A, ver el alcance exacto en DEC-018.
 6. **Mergear `feature-afip` → `feature-dokploy`** recién después de 1-4, y con confirmación
    explícita del usuario antes de pushear a `feature-dokploy` (dispara redeploy a las 3 instancias
    reales). Ya no hace falta traer nada de `feature-dokploy` antes (eso se hizo el 2026-11-28) —

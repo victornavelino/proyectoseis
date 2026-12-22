@@ -76,6 +76,7 @@
       <span class="etiqueta">TOTAL</span>
       <span class="importe">{{ pdf.receipt.total_amount|moneda }}</span>
     </div>
+    {% include "receipts/_transparencia_fiscal.html" %}
     {% else %}
     <div class="fila"><span class="etiqueta">Subtotal</span><span>{{ page_entries.subtotal|moneda }}</span></div>
     {% endif %}

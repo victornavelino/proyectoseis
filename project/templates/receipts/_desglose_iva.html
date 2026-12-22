@@ -1,7 +1,15 @@
 {% load moneda %}
-{# Desglose de IVA discriminado -reusado por code_1/code_6/code_3/code_8.html (Factura A/B y sus
-   Notas de Crédito, ver DEC-017). Factura C (code_11/code_13) no discrimina IVA -ahí el TOTAL va
-   suelto, sin este desglose, porque net_taxed ya es igual al total. #}
+{% comment %}
+Desglose de IVA discriminado -reusado por code_1/code_6/code_3/code_8.html (Factura A/B y sus
+Notas de Crédito, ver DEC-017). Factura C (code_11/code_13) no discrimina IVA -ahí el TOTAL va
+suelto, sin este desglose, porque net_taxed ya es igual al total.
+
+IMPORTANTE: acá y en cualquier otro template de receipts/, un comentario que ocupe más de un
+renglón tiene que ir con el tag de bloque "comment" (como este), nunca con la sintaxis corta de
+numeral-llave de una sola línea -Django no la soporta multilínea (limitación documentada, no un
+bug): si ese comentario corto tiene un salto de línea adentro, Django deja de reconocerlo como
+comentario y lo imprime literal en el PDF (pasó acá, se vio en un ticket real -ver DEC-018).
+{% endcomment %}
 <div class="fila"><span class="etiqueta">Neto Gravado</span><span>{{ pdf.receipt.net_taxed|moneda }}</span></div>
 {% for vat in pdf.receipt.vat.all %}
 <div class="fila"><span class="etiqueta">IVA {{ vat.vat_type.description }}</span><span>{{ vat.amount|moneda }}</span></div>
