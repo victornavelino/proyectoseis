@@ -1,0 +1,18 @@
+{% load moneda facturaciontags %}
+{% comment %}
+"Recibí(mos)": el o los medios de pago con los que se cobró la venta, con su monto -copiando el
+formato de un comprobante real de otro comercio (no de controlador fiscal, de factura
+electrónica como la nuestra) que lo mostraba así, debajo del TOTAL. El cobro puede ser
+combinado (venta.services.cobrar_venta admite más de un medio en la misma operación), por eso
+puede haber más de una fila acá -ver facturacion.templatetags.facturaciontags.medios_pago_venta.
+Si por lo que sea no hay ningún medio de pago registrado (no debería pasar: sólo se factura una
+venta ya cobrada), no se muestra nada en vez de un recuadro vacío.
+{% endcomment %}
+{% with medios=pdf.receipt.comprobante_venta.venta|medios_pago_venta %}
+{% if medios %}
+<div class="divisor">Recibí(mos)</div>
+{% for etiqueta, monto in medios %}
+<div class="fila"><span class="etiqueta">{{ etiqueta }}</span><span>{{ monto|moneda }}</span></div>
+{% endfor %}
+{% endif %}
+{% endwith %}

@@ -187,6 +187,18 @@ def test_venta_reciente_factura_con_la_fecha_real_de_la_venta(venta, mocker):
 
 
 @pytest.mark.django_db
+def test_el_ticket_puede_mostrar_la_hora_real_de_la_venta(venta, mocker):
+    # issued_date (ARCA) es un DateField, sin hora -el ticket (code_1/6/11.html, fila "Hora")
+    # la saca navegando receipt.comprobante_venta.venta.fecha en vez de un campo del Receipt.
+    mocker.patch.object(Receipt, 'validate', autospec=True, side_effect=_simular_validacion_exitosa)
+
+    comprobante = generar_y_emitir_comprobante(venta)
+
+    assert comprobante.receipt.comprobante_venta.venta_id == venta.pk
+    assert comprobante.receipt.comprobante_venta.venta.fecha == venta.fecha
+
+
+@pytest.mark.django_db
 def test_venta_vieja_factura_con_la_fecha_limite_que_acepta_arca(venta, mocker):
     # ARCA rechaza (error 10016) un CbteFch de mas de 5 dias en el pasado -facturar una venta
     # vieja (la emision es a demanda, puede pasar mucho tiempo) tiene que caer al limite mas

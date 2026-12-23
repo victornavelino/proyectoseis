@@ -35,6 +35,10 @@
     <div class="divisor">{{ pdf.receipt.receipt_type.description }} &middot; Cód. {{ pdf.receipt.receipt_type.code }}</div>
     <div class="fila"><span class="etiqueta">Nº</span><span>{{ pdf.receipt.formatted_number }}</span></div>
     <div class="fila"><span class="etiqueta">Fecha de emisión</span><span>{{ pdf.receipt.issued_date }}</span></div>
+    <!-- ARCA sólo trackea la fecha (issued_date es DateField, sin hora) -la hora que
+         se muestra acá es la de la venta real (Venta.fecha), para el registro del
+         comercio, no un dato que viaje a ARCA. -->
+    <div class="fila"><span class="etiqueta">Hora</span><span>{{ pdf.receipt.comprobante_venta.venta.fecha|date:"H:i" }}</span></div>
 
     {% if not pdf.receipt.concept.code == "1" %}
     <div class="fila"><span class="etiqueta">Período</span><span>{{ pdf.receipt.service_start }} al {{ pdf.receipt.service_end }}</span></div>
@@ -43,6 +47,10 @@
 
     <div class="divisor">Facturado a</div>
     <div class="fila"><span class="etiqueta">Cliente</span><span>{{ pdf.client_name }}</span></div>
+    <!-- Igual que "Hora": no es un dato que ARCA reciba, se saca de Persona.domicilio
+         navegando hasta la venta real. Si el cliente no tiene domicilio cargado, la fila
+         queda con el valor vacío en vez de romper. -->
+    <div class="fila"><span class="etiqueta">Dirección</span><span>{{ pdf.receipt.comprobante_venta.venta.cliente.persona.domicilio }}</span></div>
     <div class="fila">
       <span class="etiqueta">Documento</span>
       <span>
@@ -70,6 +78,7 @@
     <div class="divisor"></div>
     {% if forloop.last %}
     {% include "receipts/_desglose_iva.html" %}
+    {% include "receipts/_recibimos.html" %}
     {% include "receipts/_transparencia_fiscal.html" %}
     {% else %}
     <div class="fila"><span class="etiqueta">Subtotal</span><span>{{ page_entries.subtotal|moneda }}</span></div>

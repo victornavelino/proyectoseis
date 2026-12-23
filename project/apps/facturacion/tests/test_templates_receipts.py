@@ -5,17 +5,27 @@ salto de línea, Django deja de reconocerlo como comentario y lo imprime literal
 verdad en un ticket real; ver DEC-018). El fix fue pasar esos comentarios a la sintaxis de
 bloque `{% comment %}...{% endcomment %}`, que sí soporta varios renglones."""
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django_afip.models import (
     ConceptType, CurrencyType, DocumentType, PointOfSales, Receipt, ReceiptPDF, ReceiptType,
     ReceiptValidation, TaxPayer, Vat, VatType,
 )
+
+from caja.models import Caja, CobroVenta, PagoTransferencia
+from cliente.models import Cliente
+from empleado.models import Empleado, Sucursal
+from facturacion.models import ComprobanteVenta
+from persona.models import Persona
+from venta.models import Venta
+
+Usuario = get_user_model()
 
 RECEIPTS_DIR = Path(__file__).resolve().parent.parent.parent.parent / 'templates' / 'receipts'
 
@@ -85,3 +95,61 @@ def test_transparencia_fiscal_no_filtra_texto_de_comentario(receipt_pdf):
     assert 'DEC-018' not in html
     assert 'Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)' in html
     assert '$ 315,00' in html  # IVA Contenido: 2315 - 0 - 2000 - 0
+
+
+@pytest.fixture
+def receipt_pdf_con_venta(receipt_pdf):
+    """Mismo `receipt_pdf` de arriba, pero enganchado a una Venta/ComprobanteVenta real -lo que
+    necesitan `_recibimos.html` (medios de pago) y las filas "Hora"/"Dirección" (código_1/6/11
+    .html), que navegan `pdf.receipt.comprobante_venta.venta...` en vez de un campo del propio
+    Receipt (ARCA no trackea ninguno de esos tres datos)."""
+    sucursal = Sucursal.objects.create(nombre='Casa Central', domicilio='Calle Falsa 123')
+    usuario = Usuario.objects.create_user(username='cajera', password='x', sucursal=sucursal)
+    persona_empleado = Persona.objects.create(nombre='Ana', apellido='Vendedora', documento_identidad='11111111')
+    empleado = Empleado.objects.create(persona=persona_empleado, cuil='20111111112')
+    persona_cliente = Persona.objects.create(
+        nombre='Juan', apellido='Cliente', documento_identidad='22222222', domicilio='Av. Belgrano 820',
+    )
+    cliente = Cliente.objects.create(persona=persona_cliente, condicion_iva=Cliente.CONSUMIDOR_FINAL)
+    fecha_venta = timezone.make_aware(datetime(2026, 12, 23, 14, 37))
+    venta = Venta.objects.create(
+        empleado=empleado, fecha=fecha_venta, monto=Decimal('2315.00'), descuento=Decimal('0'),
+        sucursal=sucursal, cliente=cliente, usuario=usuario,
+    )
+    caja = Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+    CobroVenta.objects.create(usuario=usuario, caja=caja, sucursal=sucursal, importe=Decimal('1000'), venta=venta, tipo='ingreso')
+    PagoTransferencia.objects.create(importe=Decimal('1315'), documento_identidad='22222222', venta=venta)
+    ComprobanteVenta.objects.create(venta=venta, receipt=receipt_pdf.receipt, estado=ComprobanteVenta.EMITIDO)
+    return receipt_pdf
+
+
+@pytest.mark.django_db
+def test_recibimos_muestra_cada_medio_de_pago_usado(receipt_pdf_con_venta):
+    html = render_to_string('receipts/_recibimos.html', {'pdf': receipt_pdf_con_venta})
+
+    assert '{#' not in html and '{%' not in html
+    assert 'RECIBÍ(MOS)' in html.upper()
+    assert 'Efectivo' in html and '$ 1.000,00' in html
+    assert 'Transferencia' in html and '$ 1.315,00' in html
+
+
+@pytest.mark.django_db
+def test_recibimos_no_muestra_nada_sin_venta_enganchada(receipt_pdf):
+    # receipt_pdf (sin ComprobanteVenta) -no debe romper ni mostrar un recuadro vacío.
+    html = render_to_string('receipts/_recibimos.html', {'pdf': receipt_pdf})
+
+    assert 'RECIBÍ' not in html.upper()
+
+
+@pytest.mark.django_db
+def test_direccion_y_hora_se_completan_desde_la_venta_real(receipt_pdf_con_venta):
+    html_code_6 = render_to_string(
+        'receipts/code_6.html',
+        {
+            'pdf': receipt_pdf_con_venta, 'taxpayer': receipt_pdf_con_venta.receipt.point_of_sales.owner,
+            'qrcode': '', 'entries': {1: {'previous_subtotal': 0, 'subtotal': 0, 'entries': []}},
+        },
+    )
+
+    assert 'Av. Belgrano 820' in html_code_6
+    assert '14:37' in html_code_6
