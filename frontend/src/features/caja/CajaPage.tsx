@@ -17,6 +17,7 @@ import {
 import { notifications } from '@mantine/notifications'
 import { IconEye, IconPrinter } from '@tabler/icons-react'
 import {
+  CAJAS_POR_PAGINA,
   abrirCaja,
   cajaAbiertaActual,
   cerrarCaja,
@@ -28,6 +29,7 @@ import { mensajeDeError } from '../../api/client'
 import { listarVentas } from '../../api/venta'
 import { useAuth } from '../../auth/AuthContext'
 import EstadoVacio from '../../components/EstadoVacio'
+import Paginador from '../../components/Paginador'
 import type { Caja, ResumenCierreCaja } from '../../types/caja'
 import { formatearMonto } from '../ventas/dinero'
 import { abrirResumenCajaParaImprimir } from './imprimirTicketCaja'
@@ -38,6 +40,8 @@ export default function CajaPage() {
   const puedeCerrar = tienePermiso('caja.change_caja')
   const [cajaAbierta, setCajaAbierta] = useState<Caja | null>(null)
   const [historial, setHistorial] = useState<Caja[]>([])
+  const [paginaHistorial, setPaginaHistorial] = useState(1)
+  const [totalHistorial, setTotalHistorial] = useState(0)
   const [cargando, setCargando] = useState(true)
   const [procesando, setProcesando] = useState(false)
   const [resumen, setResumen] = useState<ResumenCierreCaja | null>(null)
@@ -54,19 +58,20 @@ export default function CajaPage() {
     setCargando(true)
     Promise.all([
       cajaAbiertaActual(perfil.sucursal),
-      listarCajas({ sucursal: perfil.sucursal }),
+      listarCajas({ sucursal: perfil.sucursal, pagina: paginaHistorial }),
       listarVentas({ sucursal: perfil.sucursal, cobrada: false, anulado: false, pagina: 1 }),
     ])
       .then(([abierta, todas, pendientes]) => {
         setCajaAbierta(abierta.results[0] ?? null)
         setHistorial(todas.results)
+        setTotalHistorial(todas.count)
         setVentasSinCobrar(pendientes.count)
       })
       .catch((err: unknown) => notifications.show({ title: 'Error', message: mensajeDeError(err), color: 'red' }))
       .finally(() => setCargando(false))
   }
 
-  useEffect(cargar, [perfil?.sucursal])
+  useEffect(cargar, [perfil?.sucursal, paginaHistorial])
 
   const handleAbrir = async () => {
     setProcesando(true)
@@ -230,6 +235,16 @@ export default function CajaPage() {
         {!cargando && historial.length === 0 && (
           <div style={{ padding: 'var(--mantine-spacing-md)' }}>
             <EstadoVacio titulo="Sin cajas todavía" />
+          </div>
+        )}
+        {totalHistorial > CAJAS_POR_PAGINA && (
+          <div style={{ padding: 'var(--mantine-spacing-md)' }}>
+            <Paginador
+              pagina={paginaHistorial}
+              porPagina={CAJAS_POR_PAGINA}
+              total={totalHistorial}
+              onCambiarPagina={setPaginaHistorial}
+            />
           </div>
         )}
       </Paper>

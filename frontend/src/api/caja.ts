@@ -28,6 +28,7 @@ import type {
 import type { Venta } from '../types/venta'
 
 const POR_PAGINA = 10
+export const CAJAS_POR_PAGINA = POR_PAGINA
 
 // --- Bancos (selector compartido por Transferencia y QR) ---
 export function listarBancos(opciones: { search?: string; pagina?: number } = {}) {
