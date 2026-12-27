@@ -33,7 +33,7 @@ from import_export.fields import Field
 
 @admin.register(Caja)
 class CajaAdmin(admin.ModelAdmin):
-    list_display = ('caja_pk','usuario', 'caja_inicial', 'caja_final', 'fecha_inicio', 'fecha_fin',)
+    list_display = ('caja_pk', 'tipo', 'usuario', 'caja_inicial', 'caja_final', 'fecha_inicio', 'fecha_fin',)
     search_fields = ('usuario__username',)
     readonly_fields = ('caja_final',)
     actions = ['cerrar_caja', 'imprimir_cierre_caja', 'exportar_movimientos']

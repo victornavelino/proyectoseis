@@ -18,6 +18,19 @@ class Caja(models.Model):
         verbose_name_plural = 'Cajas'
         ordering = ['-id']
 
+    MOSTRADOR = 'mostrador'
+    POZO = 'pozo'
+    TIPOS_CAJA = (
+        (MOSTRADOR, 'Mostrador'),
+        (POZO, 'Caja pozo'),
+    )
+
+    # Hasta ahora sólo existía "la caja del mostrador" (ventas, cobros) -`tipo` permite abrir
+    # además una "caja pozo" (un centro de fondos aparte, que no se abre/cierra todos los días:
+    # junta la plata que se le retira al mostrador al final de la jornada, ver
+    # caja.services.traspasar_entre_cajas). Todas las Cajas ya existentes quedan `mostrador`
+    # (default), sin cambiar nada de lo que ya funciona.
+    tipo = models.CharField(max_length=10, choices=TIPOS_CAJA, default=MOSTRADOR, verbose_name='Tipo de caja')
     fecha_inicio = models.DateTimeField(auto_now_add=True)
     fecha_fin = models.DateTimeField(blank=True, null=True)
     caja_inicial = models.DecimalField(max_digits=12, decimal_places=2, null=True, default=0, blank=True)
@@ -30,7 +43,7 @@ class Caja(models.Model):
     usuario = models.ForeignKey(Usuario, null=False, on_delete=models.PROTECT, verbose_name='Usuario')
 
     def __str__(self):
-        return f'{self.sucursal}'
+        return f'{self.sucursal} - {self.get_tipo_display()}'
 
 
 class MovimientoCaja(models.Model):
@@ -47,22 +60,42 @@ class MovimientoCaja(models.Model):
     sucursal = models.ForeignKey(Sucursal, on_delete=models.CASCADE, null=True, verbose_name='Sucursal')
     caja = models.ForeignKey(Caja, on_delete=models.PROTECT, null=True, verbose_name='Caja')
     tipo = models.CharField(max_length=7, choices=TIPOS_MOVIMIENTO_CAJA, verbose_name='Tipo')
+    # Sólo lo usa caja.services.traspasar_entre_cajas: enlaza el RetiroEfectivo (egreso, caja
+    # origen) con el Ingreso (ingreso, caja destino) que juntos arman UN traspaso -para que
+    # quede trazable como una sola operación y no dos movimientos sueltos que coinciden en
+    # monto de casualidad. Mismo patrón que `inventario.MovimientoInterno.movimiento_relacionado`
+    # (app legacy, no relacionada) para pares de movimientos ligados entre sí.
+    movimiento_relacionado = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True, verbose_name='Movimiento relacionado',
+    )
 
 
     def clean(self):
         if self.importe <= 0.0:
             raise ValidationError("El importe del movimiento tiene que ser mayor que Cero")
         try:
-            # Antes: `Caja.objects.latest('id')` tomaba la última caja creada en TODO el
-            # sistema, sin filtrar por sucursal. Con más de una sucursal operando cajas
-            # simultáneamente eso podía atar el movimiento a la caja de OTRA sucursal, o
-            # directamente bloquear el cobro en todas si la última caja creada
-            # globalmente estaba cerrada aunque la de esta sucursal siguiera abierta.
-            # Corregido para tomar la última caja DE LA SUCURSAL del movimiento — ver
-            # docs/modernizacion/SISTEMA_ACTUAL.md §15.8 y DECISIONES.md.
-            cajas = Caja.objects.filter(sucursal=self.sucursal) if self.sucursal_id else Caja.objects.all()
-            first = cajas.latest('id')
-            self.caja = first
+            if self.caja_id:
+                # Ya viene explícito (caja.services._crear_movimiento_caja/
+                # traspasar_entre_cajas eligen la Caja -mostrador o pozo- de antemano) -sólo
+                # se valida que siga abierta, sin pisarlo: antes esto SIEMPRE se sobreescribía
+                # con "la última Caja de la sucursal" sin mirar el tipo, lo que habría mandado
+                # cualquier movimiento (incluido un traspaso a la caja pozo) de vuelta a la
+                # caja mostrador apenas existiera más de una Caja por sucursal.
+                self.caja.refresh_from_db()
+            else:
+                # Sin caja explícita (alta vía Django Admin, que no la setea -ver
+                # caja/admin.py- o cualquier otro caller viejo): mismo comportamiento de
+                # siempre, la última Caja MOSTRADOR de la sucursal. Nunca autoasigna la caja
+                # pozo -eso siempre se elige a propósito, nunca por default.
+                # Antes: `Caja.objects.latest('id')` tomaba la última caja creada en TODO el
+                # sistema, sin filtrar por sucursal. Con más de una sucursal operando cajas
+                # simultáneamente eso podía atar el movimiento a la caja de OTRA sucursal, o
+                # directamente bloquear el cobro en todas si la última caja creada
+                # globalmente estaba cerrada aunque la de esta sucursal siguiera abierta.
+                # Corregido para tomar la última caja DE LA SUCURSAL del movimiento — ver
+                # docs/modernizacion/SISTEMA_ACTUAL.md §15.8 y DECISIONES.md.
+                cajas = Caja.objects.filter(sucursal=self.sucursal, tipo=Caja.MOSTRADOR) if self.sucursal_id else Caja.objects.filter(tipo=Caja.MOSTRADOR)
+                self.caja = cajas.latest('id')
             if self.caja.fecha_fin:
                 raise ValidationError("La Caja se encuentra Cerrada")
         except Exception as e:

@@ -57,3 +57,11 @@ export interface UsuarioSucursalInput {
   /** Requerida al crear; se omite al editar (no hay reseteo de contraseña de otro usuario todavía). */
   password?: string
 }
+
+/** Cambio de la propia contraseña (cualquier usuario logueado, sea operativo o staff) — ver
+ * usuario.api.UsuarioViewSet.cambiar_clave_secreta. */
+export interface CambiarClaveSecretaInput {
+  clave: string
+  clave_nueva: string
+  clave_nueva_2: string
+}

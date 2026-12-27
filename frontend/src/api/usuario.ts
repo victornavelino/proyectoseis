@@ -1,6 +1,6 @@
 import { apiFetch } from './client'
 import type { PaginatedResponse } from '../types/api'
-import type { UsuarioSucursal, UsuarioSucursalInput } from '../types/usuario'
+import type { CambiarClaveSecretaInput, UsuarioSucursal, UsuarioSucursalInput } from '../types/usuario'
 
 const POR_PAGINA = 10
 
@@ -20,4 +20,10 @@ export function actualizarUsuarioSucursal(id: number, datos: Omit<UsuarioSucursa
  * de borrarla (switch "Activo" en UsuarioSucursalFormModal). */
 export function eliminarUsuarioSucursal(id: number) {
   return apiFetch<void>(`api/v1/usuario-sucursal/${id}/`, { method: 'DELETE' })
+}
+
+/** Cambia la contraseña del usuario logueado (cualquiera, operativo o staff) — ver
+ * usuario.api.UsuarioViewSet.cambiar_clave_secreta. */
+export function cambiarClaveSecreta(datos: CambiarClaveSecretaInput) {
+  return apiFetch<void>('api/v1/usuario/cambiar-clave-secreta/', { method: 'PATCH', body: datos })
 }

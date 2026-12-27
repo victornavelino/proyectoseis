@@ -648,6 +648,70 @@ contenido renderizado de verdad al menos una vez (acá, generando el PDF real y 
 
 ---
 
+## DEC-019: Caja Pozo — segundo centro de fondos por sucursal, vía `Caja.tipo`
+
+_Nota: en `feature-dokploy` (donde se hizo este trabajo) esta misma entrada está numerada
+DEC-010 — esa rama todavía no tiene las DEC-010 a DEC-018 de `feature-afip` (facturación ARCA),
+que sólo existen acá. Se renumera a DEC-019 en este merge para no colisionar; no hace falta
+unificar los números entre ramas hasta que converjan del todo (ver DEC-015)._
+
+**Pedido real**: la contadora de la carnicería pidió un segundo "centro de fondos" aparte de la
+caja del mostrador (la de siempre: ventas, cobros, ciclo diario de apertura/cierre/arqueo) — una
+"caja pozo"/caja fuerte adonde se traspasa el efectivo que se le retira al cajero al final de la
+jornada (dejándole sólo cambio), que se va acumulando ahí con el tiempo.
+
+**Por qué no un modelo `Cuenta` nuevo (alternativa considerada primero)**: la primera idea fue
+generalizar con un modelo padre `Cuenta` (Caja como un tipo, "Banco" como otro) para cubrir
+también movimientos bancarios en general. Se descartó por sobre-ingeniería frente a lo que
+realmente se pidió: no hace falta un concepto nuevo, sólo que pueda haber **más de una Caja por
+sucursal**, con traspasos de plata entre ellas. Mucho menor superficie de cambio sobre código que
+ya funciona en las 3 instancias reales.
+
+**Diseño**: `Caja` gana `tipo` (`mostrador`/`pozo`, choices fijo, default `mostrador` — todas las
+Cajas ya existentes quedan `mostrador` sin tocar nada). La restricción de "una sola Caja abierta"
+(antes por sucursal sola, en `abrir_caja`/`MovimientoCaja.clean()`) pasa a ser por
+**`(sucursal, tipo)`** — mostrador y pozo pueden estar abiertas a la vez sin pisarse, cada una con
+su propia cadena de aperturas/cierres (abrir la pozo por primera vez no hereda el `caja_inicial`
+de un mostrador cerrado, son fondos separados). La caja pozo no tiene por qué cerrarse todos los
+días — se abre una vez (con la misma acción `abrir_caja(tipo=Caja.POZO)`) y sencillamente junta
+lo que se le traspasa; `cerrar_caja` sigue andando sobre ella igual si alguna vez hace falta
+arquearla, sólo que el chequeo de "ventas sin cobrar" (que no tiene sentido para una caja que
+nunca recibe ventas) queda acotado a `tipo == MOSTRADOR`.
+
+**`MovimientoCaja.clean()` cambia de forma sutil pero importante**: antes SIEMPRE sobreescribía
+`self.caja` con "la última Caja de la sucursal" sin mirar el tipo — con una sola Caja por
+sucursal esto era inofensivo, pero con dos (mostrador y pozo) hubiera mandado cualquier
+movimiento, incluido un traspaso a la pozo, de vuelta al mostrador. Ahora: si `self.caja` ya
+viene seteado (`caja.services._crear_movimiento_caja`/`traspasar_entre_cajas` lo eligen de
+antemano) se respeta, sólo se revalida que siga abierta; si no viene seteado (alta vía Django
+Admin, que nunca lo setea — ver `caja/admin.py`, o cualquier caller viejo) se mantiene el
+comportamiento de siempre: la última Caja **mostrador** de la sucursal. La caja pozo nunca se
+autoasigna por default, siempre se elige a propósito.
+
+**El traspaso** (`caja.services.traspasar_entre_cajas`) no inventa un modelo nuevo: arma un
+`RetiroEfectivo` (egreso, origen) + un `Ingreso` (ingreso, destino) — los mismos movimientos
+"simples" que ya existían — enlazados entre sí vía un campo nuevo,
+`MovimientoCaja.movimiento_relacionado` (self-FK, mismo patrón que ya usaba
+`inventario.MovimientoInterno.movimiento_relacionado` en el app legacy para pares de movimientos
+ligados). Funciona en cualquier sentido (mostrador→pozo o pozo→mostrador), a pedido explícito del
+usuario.
+
+**Frontend** (`CajaPage.tsx`): un `SegmentedControl` simple (Mostrador/Caja pozo) arriba de la
+pantalla escopa todo (abrir, cerrar, saldo, historial) al tipo elegido; un botón "Traspasar a
+[la otra]" (la dirección se infiere del tipo seleccionado) abre un modal con el importe. Probado
+de punta a punta en navegador real (Playwright): abrir ambas cajas de forma independiente,
+traspaso parcial (no hace falta mover el saldo completo) en los dos sentidos, saldos
+reflejados correctamente en cada pestaña.
+
+**Pendiente, no resuelto por esta decisión**: permisos de quién puede operar la caja pozo — por
+ahora el endpoint `traspasar` exige el mismo permiso que abrir/cerrar caja (`caja.add_caja`), sin
+un permiso dedicado. El usuario explícitamente pidió postergar esto ("lo de permisos lo vemos
+después"). Tampoco valida que el traspaso no supere el saldo disponible en la caja de origen
+(consistente con el resto de los egresos del sistema, que tampoco lo validan hoy) — ofrecido
+agregar, a la espera de que el usuario confirme si lo quiere.
+
+---
+
 ## Decisiones pendientes (a resolver con el usuario cuando corresponda su etapa)
 
 Estas **no son decisiones tomadas**, son los puntos donde la auditoría (o el trabajo de una

@@ -10,7 +10,6 @@ import {
   Menu,
   ScrollArea,
   Text,
-  TextInput,
   UnstyledButton,
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
@@ -28,13 +27,13 @@ import {
   IconGift,
   IconHome2,
   IconId,
+  IconKey,
   IconListDetails,
   IconLogout,
   IconMapPin,
   IconPercentage,
   IconReceipt2,
   IconRuler,
-  IconSearch,
   IconShoppingCart,
   IconTags,
   IconTrendingDown,
@@ -47,6 +46,7 @@ import {
 } from '@tabler/icons-react'
 import { notifications } from '@mantine/notifications'
 import { useAuth } from '../auth/AuthContext'
+import CambiarClaveModal from '../features/usuarios/CambiarClaveModal'
 
 interface ItemNav {
   to: string
@@ -279,6 +279,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   // de la anterior, pudiendo cancelarla antes de que el GET a /logout/ llegue a pegarle al
   // servidor -> la sesión de Django nunca se flushea de verdad, aunque la página sí "refresque".
   const [cerrandoSesion, setCerrandoSesion] = useState(false)
+  const [cambiarClaveAbierto, setCambiarClaveAbierto] = useState(false)
 
   const itemActual = TODOS_LOS_ITEMS.find((item) => item.to === location.pathname)
     ?? { label: 'Cobro', seccion: 'Ventas' } // /ventas/:id/cobrar no matchea exacto
@@ -303,14 +304,6 @@ export default function AppLayout({ children }: { children: ReactNode }) {
               </Text>
             </div>
           </Group>
-
-          <TextInput
-            placeholder="Buscar…"
-            leftSection={<IconSearch size={16} />}
-            visibleFrom="sm"
-            w={280}
-            styles={{ input: { backgroundColor: 'var(--mantine-color-gray-0)' } }}
-          />
 
           <Group gap="sm" wrap="nowrap">
             <ActionIcon variant="subtle" color="gray" size="lg" aria-label="Notificaciones">
@@ -338,6 +331,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 </Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Label>{perfil.sucursal_nombre ?? 'Sin sucursal'}</Menu.Label>
+                  <Menu.Item leftSection={<IconKey size={16} />} onClick={() => setCambiarClaveAbierto(true)}>
+                    Cambiar contraseña
+                  </Menu.Item>
                   <Menu.Item
                     leftSection={<IconLogout size={16} />}
                     disabled={cerrandoSesion}
@@ -428,6 +424,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
       </AppShell.Navbar>
 
       <AppShell.Main bg="gray.0">{children}</AppShell.Main>
+
+      <CambiarClaveModal opened={cambiarClaveAbierto} onClose={() => setCambiarClaveAbierto(false)} />
     </AppShell>
   )
 }

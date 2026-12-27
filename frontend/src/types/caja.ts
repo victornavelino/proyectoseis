@@ -1,7 +1,13 @@
 import type { MedioPagoCC } from './cuentacorriente'
 
+/** Dos cajas por sucursal: "mostrador" (la de siempre, ventas/cobros, ciclo diario de apertura/
+ * cierre/arqueo) y "pozo" (un segundo centro de fondos aparte, que no se cierra todos los días —
+ * sólo junta lo que se le traspasa desde el mostrador, ver DEC-010). */
+export type TipoCaja = 'mostrador' | 'pozo'
+
 export interface Caja {
   id: number
+  tipo: TipoCaja
   sucursal: number
   sucursal_nombre: string
   usuario: number
@@ -130,6 +136,18 @@ export interface RetiroEfectivo extends MovimientoCajaBase {
   concepto: string
 }
 export type RetiroEfectivoInput = Pick<RetiroEfectivo, 'concepto' | 'importe'>
+
+/** Body de `POST /api/v1/caja/traspasar/` -ver caja.services.traspasar_entre_cajas. */
+export interface TraspasoCajaInput {
+  tipo_origen: TipoCaja
+  tipo_destino: TipoCaja
+  importe: string
+  observaciones?: string
+}
+export interface TraspasoCaja {
+  retiro: RetiroEfectivo
+  ingreso: Ingreso
+}
 
 export interface Gasto extends MovimientoCajaBase {
   concepto: string

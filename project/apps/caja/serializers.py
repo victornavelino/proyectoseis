@@ -57,6 +57,7 @@ class CajaSerializer(serializers.ModelSerializer):
         model = Caja
         fields = (
             'id',
+            'tipo',
             'sucursal',
             'sucursal_nombre',
             'usuario',
@@ -269,6 +270,21 @@ class CerrarCajaInputSerializer(serializers.Serializer):
     """Body de `CajaViewSet.cerrar`: el arqueo de caja (conteo físico) que el cajero cargó a
     mano — ver caja/services.py `cerrar_caja`."""
     arqueo = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0'))
+
+
+class AbrirCajaInputSerializer(serializers.Serializer):
+    """Body opcional de `CajaViewSet.abrir`: `tipo` default mostrador (lo que ya hacía antes de
+    que existiera la caja pozo, ver DEC-010) -el frontend que todavía no sabe de esto sigue
+    abriendo la de siempre sin tener que mandar nada."""
+    tipo = serializers.ChoiceField(choices=Caja.TIPOS_CAJA, default=Caja.MOSTRADOR)
+
+
+class TraspasarCajaInputSerializer(serializers.Serializer):
+    """Body de `CajaViewSet.traspasar` — ver caja/services.py `traspasar_entre_cajas`."""
+    tipo_origen = serializers.ChoiceField(choices=Caja.TIPOS_CAJA)
+    tipo_destino = serializers.ChoiceField(choices=Caja.TIPOS_CAJA)
+    importe = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
+    observaciones = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
 
 
 class CobrarVentaInputSerializer(serializers.Serializer):

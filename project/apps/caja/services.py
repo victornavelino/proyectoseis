@@ -16,13 +16,17 @@ from caja.exceptions import (
     SinCuentaCorrienteError,
     SinSucursalError,
     TotalPagosNoCoincideError,
+    TraspasoInvalidoError,
     VentaAnuladaError,
     VentaFueraDeCajaError,
     VentaYaCobradaError,
     VentasSinCobrarError,
 )
 from caja.constants import EGRESO, INGRESO
-from caja.models import Adelanto, Caja, CobroVenta, CuponPagoTarjeta, Gasto, Ingreso, PagoQr, PagoTransferencia, RetiroEfectivo, Sueldo
+from caja.models import (
+    Adelanto, Caja, CobroVenta, CuponPagoTarjeta, Gasto, Ingreso, PagoQr, PagoTransferencia, RetiroEfectivo, Sueldo,
+    TipoIngreso,
+)
 from caja.utils import calcular_caja_final, calcular_saldo_caja
 from cuentacorriente.constants import DEBITO
 from cuentacorriente.models import CuentaCorriente
@@ -31,13 +35,15 @@ from venta.models import Venta
 CENTAVO = Decimal('0.01')
 
 
-def _caja_abierta_de(sucursal):
+def _caja_abierta_de(sucursal, *, tipo=Caja.MOSTRADOR):
     if sucursal is None:
         raise SinSucursalError('El usuario no tiene una sucursal asignada.')
     caja_abierta = Caja.objects.filter(
-        sucursal=sucursal, fecha_fin__isnull=True, fecha_inicio__isnull=False
+        sucursal=sucursal, tipo=tipo, fecha_fin__isnull=True, fecha_inicio__isnull=False
     ).last()
     if not caja_abierta:
+        if tipo == Caja.POZO:
+            raise CajaCerradaError('Todavía no hay una caja pozo abierta para esta sucursal.')
         raise CajaCerradaError('La caja de la sucursal está cerrada.')
     return caja_abierta
 
@@ -85,15 +91,20 @@ def crear_gasto(*, usuario, **campos):
 
 
 @transaction.atomic
-def abrir_caja(*, usuario):
+def abrir_caja(*, usuario, tipo=Caja.MOSTRADOR):
+    """Abre una Caja nueva para la sucursal del usuario -mostrador (la de siempre, ciclo diario)
+    o pozo (se abre una sola vez; después sólo recibe traspasos, no tiene por qué cerrarse todos
+    los días, ver `traspasar_entre_cajas`). Cada `tipo` tiene su propia cadena de "última
+    cerrada" independiente -abrir la caja pozo por primera vez no debe heredar el `caja_final`
+    de la última Mostrador cerrada, son fondos separados."""
     sucursal = usuario.sucursal
     if sucursal is None:
         raise SinSucursalError('El usuario no tiene una sucursal asignada.')
-    if Caja.objects.filter(sucursal=sucursal, fecha_fin__isnull=True, fecha_inicio__isnull=False).exists():
+    if Caja.objects.filter(sucursal=sucursal, tipo=tipo, fecha_fin__isnull=True, fecha_inicio__isnull=False).exists():
         raise CajaYaAbiertaError('Ya existe una caja abierta para esta sucursal.')
-    ultima_cerrada = Caja.objects.filter(sucursal=sucursal, fecha_fin__isnull=False).order_by('-fecha_fin').first()
+    ultima_cerrada = Caja.objects.filter(sucursal=sucursal, tipo=tipo, fecha_fin__isnull=False).order_by('-fecha_fin').first()
     caja_inicial = ultima_cerrada.caja_final if ultima_cerrada else Decimal('0')
-    return Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=caja_inicial)
+    return Caja.objects.create(sucursal=sucursal, usuario=usuario, tipo=tipo, caja_inicial=caja_inicial)
 
 
 @transaction.atomic
@@ -106,14 +117,18 @@ def cerrar_caja(caja, *, arqueo):
     calculado (ver `abrir_caja`, que usa `caja_final` de la última cerrada como `caja_inicial`)."""
     if caja.fecha_fin:
         raise CajaYaCerradaError('Esta caja ya está cerrada.')
-    # A diferencia del legacy (`caja.views.cerrar_caja` y `CajaAdmin.cerrar_caja`, que cuentan
-    # TODAS las ventas sin cobrar del sistema sin filtrar por sucursal — SISTEMA_ACTUAL.md
-    # §15.9), acá sólo se controlan las de la sucursal de esta caja.
-    ventas_sin_cobrar = Venta.objects.filter(sucursal=caja.sucursal, cobrada=False, anulado=False).count()
-    if ventas_sin_cobrar:
-        raise VentasSinCobrarError(
-            f'Hay {ventas_sin_cobrar} venta(s) sin cobrar en esta sucursal, no se puede cerrar la caja.'
-        )
+    # Las ventas sin cobrar sólo bloquean el cierre de la caja MOSTRADOR -es la única a la que
+    # se atan (ver CobroVenta); la caja pozo nunca recibe ventas directamente, sólo traspasos
+    # desde el mostrador, así que no tiene sentido bloquear su cierre por esto.
+    if caja.tipo == Caja.MOSTRADOR:
+        # A diferencia del legacy (`caja.views.cerrar_caja` y `CajaAdmin.cerrar_caja`, que cuentan
+        # TODAS las ventas sin cobrar del sistema sin filtrar por sucursal — SISTEMA_ACTUAL.md
+        # §15.9), acá sólo se controlan las de la sucursal de esta caja.
+        ventas_sin_cobrar = Venta.objects.filter(sucursal=caja.sucursal, cobrada=False, anulado=False).count()
+        if ventas_sin_cobrar:
+            raise VentasSinCobrarError(
+                f'Hay {ventas_sin_cobrar} venta(s) sin cobrar en esta sucursal, no se puede cerrar la caja.'
+            )
     # Se valida ANTES de calcular_caja_final: esa función marca `cerrado=True` en cada movimiento
     # (efecto secundario permanente) — no queremos aplicarlo si el cierre se va a rechazar acá.
     calculado = calcular_saldo_caja(caja)
@@ -132,6 +147,43 @@ def cerrar_caja(caja, *, arqueo):
     caja.save(update_fields=['fecha_fin', 'caja_final', 'arqueo'])
     caja.refresh_from_db()
     return caja
+
+
+@transaction.atomic
+def traspasar_entre_cajas(*, usuario, tipo_origen, tipo_destino, importe, observaciones=''):
+    """Mueve `importe` de una Caja a otra de la misma sucursal (mostrador->pozo o
+    pozo->mostrador, cualquier sentido) -el caso real es el retiro de efectivo del cajero al
+    final de la jornada hacia la caja pozo, pero también puede ir al revés (reponer cambio en
+    el mostrador desde la pozo).
+
+    Se arma como un RetiroEfectivo (egreso) en origen + un Ingreso (ingreso) en destino -los
+    mismos movimientos "simples" que ya existían, no un modelo nuevo-, enlazados entre sí vía
+    `MovimientoCaja.movimiento_relacionado` para que el traspaso quede trazable como una sola
+    operación en vez de dos movimientos sueltos que coinciden en monto de casualidad.
+
+    Ambas cajas deben estar abiertas -se resuelven acá mismo por `(sucursal, tipo)`, nunca se
+    confía un id de Caja del cliente (mismo criterio que el resto de este módulo)."""
+    if tipo_origen == tipo_destino:
+        raise TraspasoInvalidoError('La caja de origen y la de destino no pueden ser la misma.')
+    if importe <= 0:
+        raise TraspasoInvalidoError('El importe del traspaso tiene que ser mayor que cero.')
+    sucursal = usuario.sucursal
+    caja_origen = _caja_abierta_de(sucursal, tipo=tipo_origen)
+    caja_destino = _caja_abierta_de(sucursal, tipo=tipo_destino)
+
+    retiro = RetiroEfectivo.objects.create(
+        usuario=usuario, sucursal=sucursal, caja=caja_origen, tipo=EGRESO, importe=importe,
+        concepto=f'Traspaso a {caja_destino.get_tipo_display()}',
+    )
+    tipo_ingreso_traspaso, _creado = TipoIngreso.objects.get_or_create(descripcion='Traspaso entre cajas')
+    ingreso = Ingreso.objects.create(
+        usuario=usuario, sucursal=sucursal, caja=caja_destino, tipo=INGRESO, importe=importe,
+        tipo_ingreso=tipo_ingreso_traspaso, concepto=observaciones or f'Traspaso desde {caja_origen.get_tipo_display()}',
+        movimiento_relacionado=retiro,
+    )
+    retiro.movimiento_relacionado = ingreso
+    retiro.save(update_fields=['movimiento_relacionado'])
+    return retiro, ingreso
 
 
 def _total(pagos):

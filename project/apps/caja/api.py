@@ -26,6 +26,7 @@ from caja.models import (
     TipoIngreso,
 )
 from caja.serializers import (
+    AbrirCajaInputSerializer,
     AdelantoSerializer,
     BancoSerializer,
     CajaSerializer,
@@ -42,8 +43,9 @@ from caja.serializers import (
     TarjetaDeCreditoSerializer,
     TipoGastoSerializer,
     TipoIngresoSerializer,
+    TraspasarCajaInputSerializer,
 )
-from caja.services import abrir_caja, cerrar_caja
+from caja.services import abrir_caja, cerrar_caja, traspasar_entre_cajas
 from caja.services import cobrar_venta as cobrar_venta_service
 from caja.services import crear_adelanto, crear_gasto, crear_ingreso, crear_retiro_efectivo, crear_sueldo
 from caja.utils import (
@@ -253,6 +255,7 @@ class CajaViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = {
         'sucursal': ['exact'],
         'fecha_fin': ['exact', 'isnull'],
+        'tipo': ['exact'],
     }
 
     def get_permissions(self):
@@ -270,15 +273,34 @@ class CajaViewSet(viewsets.ReadOnlyModelViewSet):
             return [TienePermiso('caja.change_caja')]
         if self.action == 'cobrar_venta':
             return [TienePermiso('caja.add_cobroventa')]
+        if self.action == 'traspasar':
+            # Mismo permiso que abrir/cerrar por ahora -todavía no hay un permiso dedicado para
+            # quién puede operar la caja pozo (pendiente, ver DEC-010).
+            return [TienePermiso('caja.add_caja')]
         return super().get_permissions()
 
     @action(detail=False, methods=['post'])
     def abrir(self, request):
+        datos = AbrirCajaInputSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
         try:
-            caja = abrir_caja(usuario=request.user)
+            caja = abrir_caja(usuario=request.user, tipo=datos.validated_data['tipo'])
         except CajaError as exc:
             raise DRFValidationError({'caja': str(exc)})
         return Response(CajaSerializer(caja).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['post'])
+    def traspasar(self, request):
+        datos = TraspasarCajaInputSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        try:
+            retiro, ingreso = traspasar_entre_cajas(usuario=request.user, **datos.validated_data)
+        except CajaError as exc:
+            raise DRFValidationError({'caja': str(exc)})
+        return Response(
+            {'retiro': RetiroEfectivoSerializer(retiro).data, 'ingreso': IngresoSerializer(ingreso).data},
+            status=status.HTTP_201_CREATED,
+        )
 
     @staticmethod
     def _serializar_resumen_cierre(caja):
