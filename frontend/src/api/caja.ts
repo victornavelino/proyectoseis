@@ -20,10 +20,13 @@ import type {
   SueldoInput,
   TarjetaDeCredito,
   TarjetaDeCreditoInput,
+  TipoCaja,
   TipoGasto,
   TipoGastoInput,
   TipoIngreso,
   TipoIngresoInput,
+  TraspasoCaja,
+  TraspasoCajaInput,
 } from '../types/caja'
 import type { Venta } from '../types/venta'
 
@@ -89,18 +92,26 @@ export function eliminarPlanTarjeta(id: number) {
 }
 
 // --- Caja ---
-export function listarCajas(opciones: { pagina?: number; sucursal?: number } = {}) {
+export function listarCajas(opciones: { pagina?: number; sucursal?: number; tipo?: TipoCaja } = {}) {
   return apiFetch<PaginatedResponse<Caja>>('api/v1/caja/', {
-    params: { page: opciones.pagina ?? 1, page_size: POR_PAGINA, sucursal: opciones.sucursal },
+    params: { page: opciones.pagina ?? 1, page_size: POR_PAGINA, sucursal: opciones.sucursal, tipo: opciones.tipo },
   })
 }
-export function cajaAbiertaActual(sucursal: number) {
+export function cajaAbiertaActual(sucursal: number, tipo: TipoCaja = 'mostrador') {
   return apiFetch<PaginatedResponse<Caja>>('api/v1/caja/', {
-    params: { fecha_fin__isnull: true, sucursal, page_size: 1 },
+    params: { fecha_fin__isnull: true, sucursal, tipo, page_size: 1 },
   })
 }
-export function abrirCaja() {
-  return apiFetch<Caja>('api/v1/caja/abrir/', { method: 'POST' })
+/** `tipo` default 'mostrador' -la caja de siempre; pasar 'pozo' abre el segundo centro de
+ * fondos (ver DEC-010), independiente de la mostrador. */
+export function abrirCaja(tipo: TipoCaja = 'mostrador') {
+  return apiFetch<Caja>('api/v1/caja/abrir/', { method: 'POST', body: { tipo } })
+}
+
+/** Mueve `importe` de una Caja a la otra de la misma sucursal (en cualquier sentido) -ver
+ * caja.services.traspasar_entre_cajas. */
+export function traspasarCaja(datos: TraspasoCajaInput) {
+  return apiFetch<TraspasoCaja>('api/v1/caja/traspasar/', { method: 'POST', body: datos })
 }
 
 /** Mismo desglose que devuelve `cerrarCaja`, pero para la caja todavía abierta (no la cierra) —
