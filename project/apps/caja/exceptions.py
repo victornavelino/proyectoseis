@@ -57,3 +57,8 @@ class SinCuentaCorrienteError(CajaError):
 class TopeCuentaCorrienteError(CajaError):
     """El movimiento de cuenta corriente supera el disponible del cliente (su tope de crédito
     menos lo que ya debe)."""
+
+
+class TraspasoInvalidoError(CajaError):
+    """El traspaso entre cajas pide algo que no tiene sentido: mismo origen y destino, o un
+    importe que no es mayor que cero."""
