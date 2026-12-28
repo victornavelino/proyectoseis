@@ -40,6 +40,8 @@ import { abrirResumenCajaParaImprimir } from './imprimirTicketCaja'
 // fondos, no se cierra todos los días). `otroTipo` resuelve el destino/origen implícito del
 // traspaso: siempre entre estas dos, nunca hace falta elegirlo aparte.
 const ETIQUETAS_TIPO_CAJA: Record<TipoCaja, string> = { mostrador: 'Mostrador', pozo: 'Caja pozo' }
+// Versión corta, sólo para el botón/modal de traspaso ("Mover Saldo a Pozo", no "...a Caja pozo").
+const ETIQUETAS_TIPO_CAJA_CORTA: Record<TipoCaja, string> = { mostrador: 'Mostrador', pozo: 'Pozo' }
 const otroTipo = (tipo: TipoCaja): TipoCaja => (tipo === 'mostrador' ? 'pozo' : 'mostrador')
 
 export default function CajaPage() {
@@ -232,7 +234,7 @@ export default function CajaPage() {
                   loading={procesando}
                   onClick={() => setTraspasoAbierto(true)}
                 >
-                  Traspasar a {ETIQUETAS_TIPO_CAJA[otroTipo(tipoSeleccionado)]}
+                  Mover Saldo a {ETIQUETAS_TIPO_CAJA_CORTA[otroTipo(tipoSeleccionado)]}
                 </Button>
               )}
               {puedeCerrar && (
@@ -477,7 +479,7 @@ export default function CajaPage() {
       <Modal
         opened={traspasoAbierto}
         onClose={() => setTraspasoAbierto(false)}
-        title={`Traspasar a ${ETIQUETAS_TIPO_CAJA[otroTipo(tipoSeleccionado)]}`}
+        title={`Mover Saldo a ${ETIQUETAS_TIPO_CAJA_CORTA[otroTipo(tipoSeleccionado)]}`}
         closeOnClickOutside={!procesando}
         withCloseButton={!procesando}
       >
