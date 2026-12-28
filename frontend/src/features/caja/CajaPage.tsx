@@ -357,6 +357,15 @@ export default function CajaPage() {
               )}
             </Group>
 
+            <Group justify="space-between">
+              <Text size="sm" c="dimmed">
+                Saldo inicial Caja
+              </Text>
+              <Text size="sm" c="dimmed">
+                {formatearMonto(resumen.caja_inicial)}
+              </Text>
+            </Group>
+
             <Divider my="sm" label="Ingresos" labelPosition="center" />
             {resumen.ingresos.map((i) => (
               <Group justify="space-between" key={i.concepto}>
