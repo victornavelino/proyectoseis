@@ -83,7 +83,7 @@ def client(usuario):
 @pytest.mark.django_db
 @pytest.mark.parametrize('recurso', ENDPOINTS.keys())
 def test_crear_movimiento_con_caja_abierta(recurso, client, usuario, sucursal, contexto):
-    Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+    Caja.objects.create(sucursal=sucursal, usuario=usuario, tipo=Caja.CAJA_BANCO, caja_inicial=Decimal('0'))
     url, payload_fn = ENDPOINTS[recurso]
 
     response = client.post(url, payload_fn(contexto))
@@ -126,7 +126,7 @@ def test_crear_movimiento_sin_sucursal_falla(recurso, contexto):
 def test_no_se_puede_editar_ni_borrar_un_movimiento_cerrado(recurso, client, usuario, encargado, sucursal, contexto):
     # La edición/borrado la hace un encargado (tiene change_/delete_) -> lo que se prueba acá es
     # la regla de negocio "cerrado", no el permiso en sí (eso lo cubren los tests de abajo).
-    caja = Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+    caja = Caja.objects.create(sucursal=sucursal, usuario=usuario, tipo=Caja.CAJA_BANCO, caja_inicial=Decimal('0'))
     url, payload_fn = ENDPOINTS[recurso]
     creado_id = client.post(url, payload_fn(contexto)).data['id']
     modelo = MODELOS[recurso]
@@ -149,7 +149,7 @@ def test_no_se_puede_editar_ni_borrar_un_movimiento_cerrado(recurso, client, usu
 def test_cajero_no_puede_editar_ni_borrar(recurso, client, usuario, sucursal, contexto):
     """Un cajero (sin change_/delete_) puede crear el movimiento, pero no corregirlo ni
     borrarlo -incluso estando recién creado, sin cerrar- eso queda para un encargado."""
-    Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+    Caja.objects.create(sucursal=sucursal, usuario=usuario, tipo=Caja.CAJA_BANCO, caja_inicial=Decimal('0'))
     url, payload_fn = ENDPOINTS[recurso]
     creado_id = client.post(url, payload_fn(contexto)).data['id']
     modelo = MODELOS[recurso]
@@ -165,7 +165,7 @@ def test_cajero_no_puede_editar_ni_borrar(recurso, client, usuario, sucursal, co
 @pytest.mark.django_db
 @pytest.mark.parametrize('recurso', ENDPOINTS.keys())
 def test_encargado_puede_editar_y_borrar_un_movimiento_abierto(recurso, client, encargado, sucursal, contexto):
-    Caja.objects.create(sucursal=sucursal, usuario=encargado, caja_inicial=Decimal('0'))
+    Caja.objects.create(sucursal=sucursal, usuario=encargado, tipo=Caja.CAJA_BANCO, caja_inicial=Decimal('0'))
     url, payload_fn = ENDPOINTS[recurso]
     creado_id = client.post(url, payload_fn(contexto)).data['id']
     modelo = MODELOS[recurso]
@@ -184,9 +184,9 @@ def test_encargado_puede_editar_y_borrar_un_movimiento_abierto(recurso, client, 
 @pytest.mark.parametrize('recurso', ENDPOINTS.keys())
 def test_scoping_por_sucursal(recurso, client, usuario, sucursal, otra_sucursal, contexto):
     """Un movimiento de otra sucursal no debe listarse ni ser editable/borrable desde acá."""
-    Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+    Caja.objects.create(sucursal=sucursal, usuario=usuario, tipo=Caja.CAJA_BANCO, caja_inicial=Decimal('0'))
     usuario_otra = Usuario.objects.create_user(username='otra_cajera', password='password', sucursal=otra_sucursal)
-    Caja.objects.create(sucursal=otra_sucursal, usuario=usuario_otra, caja_inicial=Decimal('0'))
+    Caja.objects.create(sucursal=otra_sucursal, usuario=usuario_otra, tipo=Caja.CAJA_BANCO, caja_inicial=Decimal('0'))
     client_otra = APIClient()
     client_otra.force_authenticate(user=usuario_otra)
     url, payload_fn = ENDPOINTS[recurso]
@@ -201,7 +201,7 @@ def test_scoping_por_sucursal(recurso, client, usuario, sucursal, otra_sucursal,
 
 @pytest.mark.django_db
 def test_gasto_requiere_medio_pago(client, usuario, sucursal, contexto):
-    Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+    Caja.objects.create(sucursal=sucursal, usuario=usuario, tipo=Caja.CAJA_BANCO, caja_inicial=Decimal('0'))
 
     response = client.post('/api/v1/gasto/', {
         'concepto': 'Papelería', 'importe': '150.00', 'tipo_gasto': contexto['tipo_gasto'].id,
@@ -213,7 +213,7 @@ def test_gasto_requiere_medio_pago(client, usuario, sucursal, contexto):
 
 @pytest.mark.django_db
 def test_gasto_acepta_datos_de_factura_opcionales(client, usuario, sucursal, contexto):
-    Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+    Caja.objects.create(sucursal=sucursal, usuario=usuario, tipo=Caja.CAJA_BANCO, caja_inicial=Decimal('0'))
 
     response = client.post('/api/v1/gasto/', {
         'concepto': 'Insumos de limpieza', 'importe': '150.00', 'tipo_gasto': contexto['tipo_gasto'].id,
@@ -230,7 +230,7 @@ def test_gasto_acepta_datos_de_factura_opcionales(client, usuario, sucursal, con
 
 @pytest.mark.django_db
 def test_gasto_sin_datos_de_factura_queda_en_null(client, usuario, sucursal, contexto):
-    Caja.objects.create(sucursal=sucursal, usuario=usuario, caja_inicial=Decimal('0'))
+    Caja.objects.create(sucursal=sucursal, usuario=usuario, tipo=Caja.CAJA_BANCO, caja_inicial=Decimal('0'))
 
     response = client.post('/api/v1/gasto/', {
         'concepto': 'Papelería', 'importe': '150.00', 'tipo_gasto': contexto['tipo_gasto'].id, 'medio_pago': 'efectivo',

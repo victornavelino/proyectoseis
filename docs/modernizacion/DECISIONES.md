@@ -712,6 +712,60 @@ agregar, a la espera de que el usuario confirme si lo quiere.
 
 ---
 
+## DEC-020: "Caja pozo" pasa a llamarse "Caja Banco" + ahora recibe todo lo que no sea venta
+
+_Nota: en `feature-dokploy` (donde se hizo este trabajo) esta misma entrada está numerada
+DEC-011 — mismo motivo que la nota de DEC-019 arriba. Las referencias a "DEC-011" dentro del
+código (comentarios en `caja/models.py`, `caja/services.py`, etc.) son las de `feature-dokploy`;
+acá quedan igual a propósito, no se tocó el código al traer este commit a esta rama._
+
+Amplía y renombra DEC-019 (completado mientras tanto: frontend con selector de caja + traspaso,
+y paginado del historial de cajas).
+
+**Rename**: al usuario no le gustó "pozo" ("no me gusta pozo"). `Caja.POZO` (`'pozo'`) pasa a
+`Caja.CAJA_BANCO` (`'caja_banco'`, display "Caja Banco") en todo el código (modelo, servicios,
+API, frontend) y en los datos ya cargados (migración de datos, por si ya había Cajas `tipo='pozo'`
+cargadas en el entorno de prueba de `feature-afip`).
+
+**Cambio de fondo, no sólo de nombre**: el usuario pidió explícitamente que, además de los
+traspasos manuales ("Mover Saldo"), **todo movimiento que no sea un cobro de venta real se impute
+a la Caja Banco por default, no al mostrador** — Sueldos, Adelantos, Ingresos Varios, Retiros de
+Efectivo y Gastos. Antes estos 5 cerraban contra el mostrador (la caja de siempre); el mostrador
+queda reservado exclusivamente para lo que entra por una venta cobrada (`CobroVenta`).
+
+**Implementación**: `MovimientoCaja.clean()` (el fallback que corre cuando nadie setea `self.caja`
+a mano — Django Admin, o cualquier alta directa) ahora elige `Caja.MOSTRADOR` si la instancia es
+un `CobroVenta`, y `Caja.CAJA_BANCO` para cualquier otro subtipo. Del lado de
+`caja.services._crear_movimiento_caja` (el camino que usa el frontend/API nuevos para
+Sueldo/Adelanto/Ingreso/RetiroEfectivo/Gasto), el default también pasa a ser Caja Banco, con un
+parámetro `tipo_caja` para el único caso borde que se dejó sin tocar a propósito (ver abajo).
+
+**Consecuencia operativa importante, a tener en cuenta en el día a día**: a partir de ahora hace
+falta tener **la Caja Banco abierta** (además del mostrador) para poder cargar un Sueldo, Adelanto,
+Ingreso Varios, Retiro de Efectivo o Gasto — si sólo está abierto el mostrador, estas 5 pantallas
+van a rechazar el alta con "Caja Banco cerrada". Al ser una caja que no se cierra todos los días
+(DEC-019), en la práctica basta con abrirla una vez.
+
+**Caso borde dejado sin tocar, a confirmar con el usuario más adelante**: un cliente que paga su
+cuenta corriente en efectivo (`cuentacorriente._registrar_cobro_en_caja`) también termina llamando
+a `crear_ingreso` por dentro — pero ese caso **se dejó yendo al mostrador** (vía el nuevo parámetro
+`tipo_caja=Caja.MOSTRADOR`, explícito en esa única llamada), no a Caja Banco, porque es efectivo
+real entrando por el cajón del mostrador en el momento, no un movimiento de administración. El
+usuario no lo mencionó explícitamente al pedir este cambio (habló de los 5 ítems del menú lateral:
+Ingresos varios/Sueldos/Adelantos/Retiros de efectivo/Gastos) — queda pendiente confirmar si esto
+es lo que quiere a largo plazo.
+
+**Bug preexistente encontrado y corregido de paso**: al escribir el primer test que ejercitaba el
+alta "sin pasar `caja` a mano" con éxito (no sólo el caso de rechazo, que ya existía desde DEC-019),
+apareció que `MovimientoCaja.caja` tenía `blank=False` — Django rechaza el campo como "vacío" en
+`clean_fields()` **antes** de que `clean()` llegue a asignarlo, sin importar que `clean()` lo
+complete después. Esto rompía cualquier alta que no pasara `caja` explícito, Django Admin incluido
+(que nunca lo setea él mismo), desde que existe este `clean()`. No lo había agarrado ningún test
+porque ninguno ejercitaba ese camino con una Caja realmente abierta. Se corrigió con
+`blank=True` en el campo (no cambia nada a nivel de base de datos, sólo la validación).
+
+---
+
 ## Decisiones pendientes (a resolver con el usuario cuando corresponda su etapa)
 
 Estas **no son decisiones tomadas**, son los puntos donde la auditoría (o el trabajo de una

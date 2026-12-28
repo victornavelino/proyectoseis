@@ -84,7 +84,7 @@ def crear_movimiento_cuenta_corriente(
 def _registrar_cobro_en_caja(*, cuenta, importe, usuario, medio_pago, banco, plan_tarjeta, recargo, numero_cupon, lote, observaciones):
     # import diferido: evita ciclo caja <-> cuentacorriente (caja.services importa
     # cuentacorriente.services para el lado Débito de cobrar_venta).
-    from caja.models import CuponPagoTarjeta, PagoQr, PagoTransferencia, TipoIngreso
+    from caja.models import Caja, CuponPagoTarjeta, PagoQr, PagoTransferencia, TipoIngreso
     from caja.services import _caja_abierta_de, crear_ingreso
 
     # Hace falta caja abierta para CUALQUIER medio, no sólo efectivo -mismo criterio que un
@@ -119,4 +119,12 @@ def _registrar_cobro_en_caja(*, cuenta, importe, usuario, medio_pago, banco, pla
     else:
         assert medio_pago in (EFECTIVO, None)
         tipo_ingreso, _ = TipoIngreso.objects.get_or_create(descripcion=DESCRIPCION_TIPO_INGRESO_CC)
-        crear_ingreso(usuario=usuario, tipo_ingreso=tipo_ingreso, concepto=concepto, importe=importe)
+        # tipo_caja=MOSTRADOR a propósito, a diferencia del resto de los Ingresos (ver DEC-011):
+        # esto es efectivo real entrando por el cajón del mostrador en este mismo momento (el
+        # cliente paga en el momento), no un movimiento de administración -queda pendiente
+        # confirmar con el usuario si esto es lo que quiere a largo plazo, no se tocó porque no
+        # lo pidió explícitamente.
+        crear_ingreso(
+            usuario=usuario, tipo_ingreso=tipo_ingreso, concepto=concepto, importe=importe,
+            tipo_caja=Caja.MOSTRADOR,
+        )

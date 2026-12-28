@@ -36,13 +36,13 @@ import type { Caja, ResumenCierreCaja, TipoCaja } from '../../types/caja'
 import { formatearMonto } from '../ventas/dinero'
 import { abrirResumenCajaParaImprimir } from './imprimirTicketCaja'
 
-// Ver DEC-010: dos cajas por sucursal, mostrador (la de siempre) y pozo (segundo centro de
-// fondos, no se cierra todos los días). `otroTipo` resuelve el destino/origen implícito del
-// traspaso: siempre entre estas dos, nunca hace falta elegirlo aparte.
-const ETIQUETAS_TIPO_CAJA: Record<TipoCaja, string> = { mostrador: 'Mostrador', pozo: 'Caja pozo' }
-// Versión corta, sólo para el botón/modal de traspaso ("Mover Saldo a Pozo", no "...a Caja pozo").
-const ETIQUETAS_TIPO_CAJA_CORTA: Record<TipoCaja, string> = { mostrador: 'Mostrador', pozo: 'Pozo' }
-const otroTipo = (tipo: TipoCaja): TipoCaja => (tipo === 'mostrador' ? 'pozo' : 'mostrador')
+// Ver DEC-010/DEC-011: dos cajas por sucursal, mostrador (la de siempre) y Caja Banco (segundo
+// centro de fondos, no se cierra todos los días). `otroTipo` resuelve el destino/origen
+// implícito del traspaso: siempre entre estas dos, nunca hace falta elegirlo aparte.
+const ETIQUETAS_TIPO_CAJA: Record<TipoCaja, string> = { mostrador: 'Mostrador', caja_banco: 'Caja Banco' }
+// Versión corta, sólo para el botón/modal de traspaso ("Mover Saldo a Banco", no "...a Caja Banco").
+const ETIQUETAS_TIPO_CAJA_CORTA: Record<TipoCaja, string> = { mostrador: 'Mostrador', caja_banco: 'Banco' }
+const otroTipo = (tipo: TipoCaja): TipoCaja => (tipo === 'mostrador' ? 'caja_banco' : 'mostrador')
 
 export default function CajaPage() {
   const { perfil, tienePermiso } = useAuth()
@@ -61,8 +61,8 @@ export default function CajaPage() {
   const [arqueo, setArqueo] = useState<number | ''>('')
   // Mismo chequeo que hace cerrar_caja() en el backend (no se puede cerrar con ventas sin
   // cobrar) — se muestra de entrada acá para que el cajero lo sepa antes de intentar cerrar, en
-  // vez de enterarse recién con el error al apretar el botón. Sólo aplica al mostrador (la pozo
-  // nunca se liga a ventas, ver caja.services.cerrar_caja).
+  // vez de enterarse recién con el error al apretar el botón. Sólo aplica al mostrador (la Caja
+  // Banco nunca se liga a ventas, ver caja.services.cerrar_caja).
   const [ventasSinCobrar, setVentasSinCobrar] = useState(0)
   const [traspasoAbierto, setTraspasoAbierto] = useState(false)
   const [montoTraspaso, setMontoTraspaso] = useState<number | ''>('')
@@ -196,7 +196,7 @@ export default function CajaPage() {
         onChange={handleCambiarTipo}
         data={[
           { label: ETIQUETAS_TIPO_CAJA.mostrador, value: 'mostrador' },
-          { label: ETIQUETAS_TIPO_CAJA.pozo, value: 'pozo' },
+          { label: ETIQUETAS_TIPO_CAJA.caja_banco, value: 'caja_banco' },
         ]}
       />
 

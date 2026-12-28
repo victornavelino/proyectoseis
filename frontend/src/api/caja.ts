@@ -102,8 +102,8 @@ export function cajaAbiertaActual(sucursal: number, tipo: TipoCaja = 'mostrador'
     params: { fecha_fin__isnull: true, sucursal, tipo, page_size: 1 },
   })
 }
-/** `tipo` default 'mostrador' -la caja de siempre; pasar 'pozo' abre el segundo centro de
- * fondos (ver DEC-010), independiente de la mostrador. */
+/** `tipo` default 'mostrador' -la caja de siempre; pasar 'caja_banco' abre el segundo centro de
+ * fondos (ver DEC-010/DEC-011), independiente de la mostrador. */
 export function abrirCaja(tipo: TipoCaja = 'mostrador') {
   return apiFetch<Caja>('api/v1/caja/abrir/', { method: 'POST', body: { tipo } })
 }

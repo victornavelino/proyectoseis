@@ -274,8 +274,8 @@ class CerrarCajaInputSerializer(serializers.Serializer):
 
 class AbrirCajaInputSerializer(serializers.Serializer):
     """Body opcional de `CajaViewSet.abrir`: `tipo` default mostrador (lo que ya hacía antes de
-    que existiera la caja pozo, ver DEC-010) -el frontend que todavía no sabe de esto sigue
-    abriendo la de siempre sin tener que mandar nada."""
+    que existiera la Caja Banco, ver DEC-011) -el frontend que todavía no sabe de esto
+    sigue abriendo la de siempre sin tener que mandar nada."""
     tipo = serializers.ChoiceField(choices=Caja.TIPOS_CAJA, default=Caja.MOSTRADOR)
 
 

@@ -1,9 +1,9 @@
 import type { MedioPagoCC } from './cuentacorriente'
 
 /** Dos cajas por sucursal: "mostrador" (la de siempre, ventas/cobros, ciclo diario de apertura/
- * cierre/arqueo) y "pozo" (un segundo centro de fondos aparte, que no se cierra todos los días —
- * sólo junta lo que se le traspasa desde el mostrador, ver DEC-010). */
-export type TipoCaja = 'mostrador' | 'pozo'
+ * cierre/arqueo) y "caja_banco" (un segundo centro de fondos aparte, que no se cierra todos los
+ * días — sólo junta lo que se le traspasa desde el mostrador, ver DEC-010/DEC-011). */
+export type TipoCaja = 'mostrador' | 'caja_banco'
 
 export interface Caja {
   id: number

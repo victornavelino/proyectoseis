@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from rest_framework.test import APIClient
 
-from caja.models import Caja, TipoIngreso
+from caja.models import Caja, Ingreso, TipoIngreso
 from empleado.models import Sucursal
 
 Usuario = get_user_model()
@@ -59,9 +59,15 @@ def test_previsualizar_cierre_rechaza_si_ya_esta_cerrada(client, caja_abierta):
 
 
 @pytest.mark.django_db
-def test_cerrar_con_arqueo_insuficiente_rechaza_y_no_cierra(client, caja_abierta):
+def test_cerrar_con_arqueo_insuficiente_rechaza_y_no_cierra(client, caja_abierta, usuario, sucursal):
+    # Un Ingreso vía la API ya no sube el calculado del mostrador (desde DEC-011 va a Caja
+    # Banco) -para subir el calculado del mostrador en este test unitario de `cerrar_caja`, se
+    # crea el movimiento directo con `caja` explícita (sin pasar por el default de `clean()`).
     tipo_ingreso = TipoIngreso.objects.create(descripcion='Varios')
-    client.post('/api/v1/ingreso/', {'concepto': 'Ingreso extra', 'importe': '50.00', 'tipo_ingreso': tipo_ingreso.id})
+    Ingreso.objects.create(
+        usuario=usuario, sucursal=sucursal, caja=caja_abierta, tipo='ingreso', importe=Decimal('50.00'),
+        concepto='Ingreso extra', tipo_ingreso=tipo_ingreso,
+    )
 
     response = client.post(f'/api/v1/caja/{caja_abierta.id}/cerrar/', {'arqueo': '149.99'})
 

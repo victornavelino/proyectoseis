@@ -42,24 +42,34 @@ def _caja_abierta_de(sucursal, *, tipo=Caja.MOSTRADOR):
         sucursal=sucursal, tipo=tipo, fecha_fin__isnull=True, fecha_inicio__isnull=False
     ).last()
     if not caja_abierta:
-        if tipo == Caja.POZO:
-            raise CajaCerradaError('Todavía no hay una caja pozo abierta para esta sucursal.')
+        if tipo == Caja.CAJA_BANCO:
+            raise CajaCerradaError('Todavía no hay una Caja Banco abierta para esta sucursal.')
         raise CajaCerradaError('La caja de la sucursal está cerrada.')
     return caja_abierta
 
 
 @transaction.atomic
-def _crear_movimiento_caja(modelo, *, usuario, tipo, **campos):
+def _crear_movimiento_caja(modelo, *, usuario, tipo, tipo_caja=Caja.CAJA_BANCO, **campos):
     """Alta de un movimiento "simple" de caja (Sueldo/Adelanto/Ingreso/RetiroEfectivo/Gasto),
     para los ViewSets de `caja/api.py`. `usuario`, `sucursal`, `caja` y `tipo` los pone el
     servidor siempre — nunca se confían del cliente (mismo criterio que `cobrar_venta`).
 
+    Van por default a la Caja Banco, no al mostrador -ver DEC-011: ninguno de estos 5 es plata
+    que entra por una venta real (eso es `CobroVenta`, el único que sigue yendo al mostrador,
+    ver `cobrar_venta`); son todos movimientos de "administración" (sueldos, adelantos, gastos,
+    ingresos varios, retiros) que se pagan/cobran de la reserva, no del cajón de ventas del día.
+    `tipo_caja` existe para el único caso borde que sí sigue yendo al mostrador a propósito:
+    `cuentacorriente._registrar_cobro_en_caja` (un cliente paga su cuenta corriente en efectivo
+    en el mostrador -no se tocó ese comportamiento, el usuario no lo pidió explícitamente, ver
+    DEC-011).
+
     Antes esta regla vivía repetida en el `save_model` de cada `ModelAdmin` (Sueldo/Adelanto/
     Ingreso/RetiroEfectivo/Gasto en `caja/admin.py`); acá se centraliza una sola vez para el
-    front nuevo. El admin sigue funcionando igual, conviven (DEC-001).
+    front nuevo. El admin sigue funcionando igual (conviven, DEC-001), y como no setea `caja` él
+    mismo, cae en el mismo default (Caja Banco) vía `MovimientoCaja.clean()`.
     """
     sucursal = usuario.sucursal
-    caja_abierta = _caja_abierta_de(sucursal)
+    caja_abierta = _caja_abierta_de(sucursal, tipo=tipo_caja)
     instancia = modelo(usuario=usuario, sucursal=sucursal, caja=caja_abierta, tipo=tipo, **campos)
     try:
         instancia.save()
@@ -78,8 +88,8 @@ def crear_adelanto(*, usuario, **campos):
     return _crear_movimiento_caja(Adelanto, usuario=usuario, tipo=EGRESO, **campos)
 
 
-def crear_ingreso(*, usuario, **campos):
-    return _crear_movimiento_caja(Ingreso, usuario=usuario, tipo=INGRESO, **campos)
+def crear_ingreso(*, usuario, tipo_caja=Caja.CAJA_BANCO, **campos):
+    return _crear_movimiento_caja(Ingreso, usuario=usuario, tipo=INGRESO, tipo_caja=tipo_caja, **campos)
 
 
 def crear_retiro_efectivo(*, usuario, **campos):
@@ -93,10 +103,11 @@ def crear_gasto(*, usuario, **campos):
 @transaction.atomic
 def abrir_caja(*, usuario, tipo=Caja.MOSTRADOR):
     """Abre una Caja nueva para la sucursal del usuario -mostrador (la de siempre, ciclo diario)
-    o pozo (se abre una sola vez; después sólo recibe traspasos, no tiene por qué cerrarse todos
-    los días, ver `traspasar_entre_cajas`). Cada `tipo` tiene su propia cadena de "última
-    cerrada" independiente -abrir la caja pozo por primera vez no debe heredar el `caja_final`
-    de la última Mostrador cerrada, son fondos separados."""
+    o Caja Banco (se abre una sola vez; después sólo recibe traspasos y los movimientos de
+    administración de siempre -Sueldos/Adelantos/Gastos/Ingresos Varios/Retiros-, no tiene por
+    qué cerrarse todos los días, ver `traspasar_entre_cajas`). Cada `tipo` tiene su propia
+    cadena de "última cerrada" independiente -abrir la Caja Banco por primera vez no debe
+    heredar el `caja_final` de la última Mostrador cerrada, son fondos separados."""
     sucursal = usuario.sucursal
     if sucursal is None:
         raise SinSucursalError('El usuario no tiene una sucursal asignada.')
@@ -118,7 +129,7 @@ def cerrar_caja(caja, *, arqueo):
     if caja.fecha_fin:
         raise CajaYaCerradaError('Esta caja ya está cerrada.')
     # Las ventas sin cobrar sólo bloquean el cierre de la caja MOSTRADOR -es la única a la que
-    # se atan (ver CobroVenta); la caja pozo nunca recibe ventas directamente, sólo traspasos
+    # se atan (ver CobroVenta); la Caja Banco nunca recibe ventas directamente, sólo traspasos
     # desde el mostrador, así que no tiene sentido bloquear su cierre por esto.
     if caja.tipo == Caja.MOSTRADOR:
         # A diferencia del legacy (`caja.views.cerrar_caja` y `CajaAdmin.cerrar_caja`, que cuentan
@@ -151,10 +162,10 @@ def cerrar_caja(caja, *, arqueo):
 
 @transaction.atomic
 def traspasar_entre_cajas(*, usuario, tipo_origen, tipo_destino, importe, observaciones=''):
-    """Mueve `importe` de una Caja a otra de la misma sucursal (mostrador->pozo o
-    pozo->mostrador, cualquier sentido) -el caso real es el retiro de efectivo del cajero al
-    final de la jornada hacia la caja pozo, pero también puede ir al revés (reponer cambio en
-    el mostrador desde la pozo).
+    """Mueve `importe` de una Caja a otra de la misma sucursal (mostrador->Caja Banco o al
+    revés, cualquier sentido) -el caso real es el retiro de efectivo del cajero al final de la
+    jornada hacia la Caja Banco, pero también puede ir al revés (reponer cambio en el
+    mostrador desde la Caja Banco).
 
     Se arma como un RetiroEfectivo (egreso) en origen + un Ingreso (ingreso) en destino -los
     mismos movimientos "simples" que ya existían, no un modelo nuevo-, enlazados entre sí vía

@@ -19,17 +19,18 @@ class Caja(models.Model):
         ordering = ['-id']
 
     MOSTRADOR = 'mostrador'
-    POZO = 'pozo'
+    CAJA_BANCO = 'caja_banco'
     TIPOS_CAJA = (
         (MOSTRADOR, 'Mostrador'),
-        (POZO, 'Caja pozo'),
+        (CAJA_BANCO, 'Caja Banco'),
     )
 
     # Hasta ahora sólo existía "la caja del mostrador" (ventas, cobros) -`tipo` permite abrir
-    # además una "caja pozo" (un centro de fondos aparte, que no se abre/cierra todos los días:
-    # junta la plata que se le retira al mostrador al final de la jornada, ver
+    # además una "Caja Banco" (un centro de fondos aparte, que no se abre/cierra todos los días:
+    # junta la plata que se le retira al mostrador al final de la jornada, y de donde salen
+    # Sueldos/Adelantos/Gastos/Ingresos Varios/Retiros de efectivo -ver DEC-011 y
     # caja.services.traspasar_entre_cajas). Todas las Cajas ya existentes quedan `mostrador`
-    # (default), sin cambiar nada de lo que ya funciona.
+    # (default), sin cambiar nada de lo que ya funcionaba.
     tipo = models.CharField(max_length=10, choices=TIPOS_CAJA, default=MOSTRADOR, verbose_name='Tipo de caja')
     fecha_inicio = models.DateTimeField(auto_now_add=True)
     fecha_fin = models.DateTimeField(blank=True, null=True)
@@ -58,7 +59,14 @@ class MovimientoCaja(models.Model):
     importe = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True)
     cerrado = models.BooleanField(default=False)
     sucursal = models.ForeignKey(Sucursal, on_delete=models.CASCADE, null=True, verbose_name='Sucursal')
-    caja = models.ForeignKey(Caja, on_delete=models.PROTECT, null=True, verbose_name='Caja')
+    # blank=True a propósito, aunque `clean()` (abajo) siempre termina asignando una Caja real
+    # antes de guardar: sin esto, `full_clean()` (Model.save() la llama siempre, ver abajo)
+    # rechaza el objeto por "este campo no puede estar vacío" en el paso `clean_fields()`, que
+    # corre ANTES que `clean()` y no se entera de que `clean()` lo completa después -bug real
+    # preexistente que rompía cualquier alta que no pasara `caja` a mano (Django Admin, que
+    # nunca lo setea -ver `caja/admin.py`-, estuvo roto por esto desde siempre sin que ningún
+    # test lo hubiera ejercido con un alta exitosa).
+    caja = models.ForeignKey(Caja, on_delete=models.PROTECT, null=True, blank=True, verbose_name='Caja')
     tipo = models.CharField(max_length=7, choices=TIPOS_MOVIMIENTO_CAJA, verbose_name='Tipo')
     # Sólo lo usa caja.services.traspasar_entre_cajas: enlaza el RetiroEfectivo (egreso, caja
     # origen) con el Ingreso (ingreso, caja destino) que juntos arman UN traspaso -para que
@@ -76,17 +84,23 @@ class MovimientoCaja(models.Model):
         try:
             if self.caja_id:
                 # Ya viene explícito (caja.services._crear_movimiento_caja/
-                # traspasar_entre_cajas eligen la Caja -mostrador o pozo- de antemano) -sólo
-                # se valida que siga abierta, sin pisarlo: antes esto SIEMPRE se sobreescribía
-                # con "la última Caja de la sucursal" sin mirar el tipo, lo que habría mandado
-                # cualquier movimiento (incluido un traspaso a la caja pozo) de vuelta a la
-                # caja mostrador apenas existiera más de una Caja por sucursal.
+                # traspasar_entre_cajas eligen la Caja de antemano) -sólo se valida que siga
+                # abierta, sin pisarlo: antes esto SIEMPRE se sobreescribía con "la última Caja
+                # de la sucursal" sin mirar el tipo, lo que habría mandado cualquier movimiento
+                # (incluido un traspaso a la Caja Banco) de vuelta al mostrador apenas existiera
+                # más de una Caja por sucursal.
                 self.caja.refresh_from_db()
             else:
                 # Sin caja explícita (alta vía Django Admin, que no la setea -ver
-                # caja/admin.py- o cualquier otro caller viejo): mismo comportamiento de
-                # siempre, la última Caja MOSTRADOR de la sucursal. Nunca autoasigna la caja
-                # pozo -eso siempre se elige a propósito, nunca por default.
+                # caja/admin.py- o cualquier otro caller viejo): el tipo de Caja que le toca por
+                # default depende de QUÉ es este movimiento, no de la sucursal sola -ver
+                # DEC-011. Un CobroVenta es la única plata que entra por una venta real, va al
+                # mostrador como siempre; cualquier otra cosa (Sueldo/Adelanto/Ingreso/
+                # RetiroEfectivo/Gasto) es un movimiento de "administración" que no tiene por
+                # qué salir del cajón de ventas -va a la Caja Banco. `isinstance` funciona acá
+                # porque `self` ya es la instancia concreta (CobroVenta, Sueldo, etc.) cuando
+                # `save()` corre sobre ella -no sobre MovimientoCaja genérico.
+                tipo_caja_default = Caja.MOSTRADOR if isinstance(self, CobroVenta) else Caja.CAJA_BANCO
                 # Antes: `Caja.objects.latest('id')` tomaba la última caja creada en TODO el
                 # sistema, sin filtrar por sucursal. Con más de una sucursal operando cajas
                 # simultáneamente eso podía atar el movimiento a la caja de OTRA sucursal, o
@@ -94,7 +108,10 @@ class MovimientoCaja(models.Model):
                 # globalmente estaba cerrada aunque la de esta sucursal siguiera abierta.
                 # Corregido para tomar la última caja DE LA SUCURSAL del movimiento — ver
                 # docs/modernizacion/SISTEMA_ACTUAL.md §15.8 y DECISIONES.md.
-                cajas = Caja.objects.filter(sucursal=self.sucursal, tipo=Caja.MOSTRADOR) if self.sucursal_id else Caja.objects.filter(tipo=Caja.MOSTRADOR)
+                cajas = (
+                    Caja.objects.filter(sucursal=self.sucursal, tipo=tipo_caja_default)
+                    if self.sucursal_id else Caja.objects.filter(tipo=tipo_caja_default)
+                )
                 self.caja = cajas.latest('id')
             if self.caja.fecha_fin:
                 raise ValidationError("La Caja se encuentra Cerrada")

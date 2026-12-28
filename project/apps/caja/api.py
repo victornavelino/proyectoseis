@@ -275,7 +275,7 @@ class CajaViewSet(viewsets.ReadOnlyModelViewSet):
             return [TienePermiso('caja.add_cobroventa')]
         if self.action == 'traspasar':
             # Mismo permiso que abrir/cerrar por ahora -todavía no hay un permiso dedicado para
-            # quién puede operar la caja pozo (pendiente, ver DEC-010).
+            # quién puede operar la Caja Banco (pendiente, ver DEC-011).
             return [TienePermiso('caja.add_caja')]
         return super().get_permissions()
 
