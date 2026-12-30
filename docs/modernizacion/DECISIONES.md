@@ -746,14 +746,14 @@ Ingreso Varios, Retiro de Efectivo o Gasto — si sólo está abierto el mostrad
 van a rechazar el alta con "Caja Banco cerrada". Al ser una caja que no se cierra todos los días
 (DEC-019), en la práctica basta con abrirla una vez.
 
-**Caso borde dejado sin tocar, a confirmar con el usuario más adelante**: un cliente que paga su
-cuenta corriente en efectivo (`cuentacorriente._registrar_cobro_en_caja`) también termina llamando
-a `crear_ingreso` por dentro — pero ese caso **se dejó yendo al mostrador** (vía el nuevo parámetro
+**Caso borde — confirmado por el usuario**: un cliente que paga su cuenta corriente en efectivo
+(`cuentacorriente._registrar_cobro_en_caja`) también termina llamando a `crear_ingreso` por
+dentro — pero ese caso **se dejó yendo al mostrador** (vía el nuevo parámetro
 `tipo_caja=Caja.MOSTRADOR`, explícito en esa única llamada), no a Caja Banco, porque es efectivo
-real entrando por el cajón del mostrador en el momento, no un movimiento de administración. El
-usuario no lo mencionó explícitamente al pedir este cambio (habló de los 5 ítems del menú lateral:
-Ingresos varios/Sueldos/Adelantos/Retiros de efectivo/Gastos) — queda pendiente confirmar si esto
-es lo que quiere a largo plazo.
+real entrando por el cajón del mostrador en el momento, no un movimiento de administración. No
+estaba entre los 5 ítems del menú lateral que el usuario mencionó al pedir este cambio (Ingresos
+varios/Sueldos/Adelantos/Retiros de efectivo/Gastos), así que se consultó aparte: el usuario
+confirmó que **quede yendo al mostrador por ahora**.
 
 **Bug preexistente encontrado y corregido de paso**: al escribir el primer test que ejercitaba el
 alta "sin pasar `caja` a mano" con éxito (no sólo el caso de rechazo, que ya existía desde DEC-019),
